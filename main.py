@@ -67,7 +67,7 @@ UPLOAD_PRODUCTS = os.path.join(UPLOAD_BASE, "products")
 
 MAIN_VENDOR = "ANAMU7028"
 OLD_VENDOR = "VENDOR-1793297620"
-DEFAULT_IMG = "https://images.unsplash.com/photo-1542838132-92c53300491e?w=500"
+DEFAULT_IMG = ""
 
 def clean_phone(p: str) -> str:
     if not p: return ""

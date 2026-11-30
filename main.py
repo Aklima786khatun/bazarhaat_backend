@@ -1,3 +1,14 @@
+import os, json, random, time, uuid, shutil
+from urllib.parse import quote_plus
+from datetime import datetime, date
+from typing import Optional, List
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, func, text, create_engine
+from sqlalchemy.orm import sessionmaker, declarative_base
+import uvicorn
 import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials, storage
 
@@ -255,7 +266,7 @@ def home():
 def get_stores():
     db = SessionLocal()
     try:
-        all_v = db.query(Vendor).all()
+        all_v = db.query(Vendor).filter(Vendor.status == "approved").all()
         return [{"id": v.id, "storeId": v.store_id or v.id, "store_id": v.store_id or v.id, "vendorId": v.id, "vendor_id": v.id, "name": v.name, "owner": v.owner, "ownerName": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "isOnline": v.isOnline, "isActive": v.isActive} for v in all_v]
     finally:
         db.close()
@@ -269,10 +280,11 @@ def get_store_by_id(store_id: str):
             v = db.query(Vendor).filter(Vendor.store_id == store_id).first()
         if not v:
             raise HTTPException(status_code=404, detail="Store not found")
+        if v.status != "approved":
+            raise HTTPException(status_code=404, detail="Store not approved yet")
         return {"id": v.id, "storeId": v.store_id or v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories}
     finally:
         db.close()
-
 @app.get("/api/app-status")
 def app_status():
     return {"isUserAppLive": True, "isVendorAppLive": True, "isRiderAppLive": True, "status": "OK", "main_vendor": MAIN_VENDOR}
@@ -453,24 +465,25 @@ def customer_place_order_alias(req: PlaceOrderRequest):
     return customer_place_order(req)
 
 @app.post("/api/orders")
-def place_order_generic(req: OrderItemRequest):
+def place_order_generic(req: dict):
     db = SessionLocal()
     try:
-        phone = clean_phone(req.customerPhone or req.phone or "9876543210")
+        phone = clean_phone(req.get("customerPhone") or req.get("phone") or "9876543210")
         order_id = f"BH-{random.randint(100,999)}-{uuid.uuid4().hex[:3].upper()}"
-        delivery_otp = str(req.otp) if req.otp else str(random.randint(1000,9999))
-        total = req.total or 0
-        if total == 0 and req.items:
-            total = sum([float(i.get('price',0)) * int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in req.items])
-        vendor_id = req.vendor_id or MAIN_VENDOR
+        delivery_otp = str(req.get("otp")) if req.get("otp") else str(random.randint(1000,9999))
+        items_list = req.get("items") or req.get("cart") or []
+        total = req.get("total") or 0
+        if total == 0 and items_list:
+            total = sum([float(i.get('price',0)) * int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in items_list])
+        vendor_id = req.get("vendor_id") or MAIN_VENDOR
         if vendor_id == OLD_VENDOR:
             vendor_id = MAIN_VENDOR
         cust = db.query(Customer).filter(Customer.phone == phone).first()
-        real_name = req.customerName
+        real_name = req.get("customerName") or "Customer"
         if (not real_name or real_name in ["User", "Customer"]) and cust:
             real_name = cust.name
-        full_address = req.address or (cust.address if cust else "") or "Hatidhura - 783332"
-        fixed_items = [fix_item_image(it, None) for it in (req.items or [])]
+        full_address = req.get("address") or (cust.address if cust else "") or "Hatidhura - 783332"
+        fixed_items = [fix_item_image(it, None) for it in (items_list or [])]
         for it in fixed_items:
             if not it.get("vendor_id"):
                 it["vendor_id"] = vendor_id
@@ -498,7 +511,7 @@ def get_rider_location(order_id: str):
 def get_vendors():
     db = SessionLocal()
     try:
-        vs = db.query(Vendor).all()
+        vs = db.query(Vendor).filter(Vendor.status == "approved").all()
         return [{"id": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "storeId": v.store_id or ""} for v in vs]
     finally: db.close()
 

@@ -25,13 +25,15 @@ if not firebase_admin._apps:
     except Exception as e:
         print(f"⚠️ Firebase Admin: {e}")
 
+# ✅ FIX NO.1 - make_public() HATA DIYA - YAHI PROBLEM THA
 def upload_to_firebase(file_obj, filename):
     bucket = storage.bucket()
     blob = bucket.blob(f"bazarhaat_products/{filename}")
     file_obj.seek(0)
     blob.upload_from_file(file_obj, content_type="image/jpeg")
-    blob.make_public()
-    return blob.public_url
+    # Naye Firebase me make_public() Error deta hai, isliye Public URL aise banayenge
+    # Bucket ko Firebase Console me Public karna hoga - Storage > Rules me allow read
+    return f"https://storage.googleapis.com/{bucket.name}/bazarhaat_products/{filename}"
 
 DB_PASSWORD = os.getenv("DB_PASSWORD", "Bazarhaat@123")
 DATABASE_URL_ENV = os.getenv("DATABASE_URL")
@@ -72,10 +74,13 @@ def clean_phone(p: str) -> str:
     p = str(p).replace("+91","").replace(" ","").replace("-","").strip()
     return p[-10:] if len(p) >= 10 else p
 
+# ✅ FIX NO.3 - Agar image khali hai toh DEFAULT laga do, tuta icon nahi aayega
 def product_to_dict(p):
-    return {"id": p.id, "name": p.name, "price": p.price, "original_price": p.original_price, "discount": p.discount, "offer_text": p.offer_text or "", "stock": p.stock, "image": p.image, "imageUrl": p.image, "category": p.category, "vendor_id": p.vendor_id, "vendorId": p.vendor_id, "store_id": getattr(p, "store_id", "") or "", "storeId": getattr(p, "store_id", "") or "", "description": p.description or ""}
+    img = p.image or ""
+    if not img or img.strip() == "":
+        img = DEFAULT_IMG
+    return {"id": p.id, "name": p.name, "price": p.price, "original_price": p.original_price, "discount": p.discount, "offer_text": p.offer_text or "", "stock": p.stock, "image": img, "imageUrl": img, "category": p.category, "vendor_id": p.vendor_id, "vendorId": p.vendor_id, "store_id": getattr(p, "store_id", "") or "", "storeId": getattr(p, "store_id", "") or "", "description": p.description or ""}
 
-# ✅ FAST - Koi DB Query nahi! Sirf Image / Name fix karega!
 def fix_item_image(item: dict, db=None):
     it = dict(item)
     img = it.get("image") or it.get("imageUrl") or it.get("image_url") or it.get("img") or it.get("photo") or ""
@@ -211,7 +216,7 @@ try:
         ]
         for s in stmts:
             pg = s.replace("ADD COLUMN", "ADD COLUMN IF NOT EXISTS") if "sqlite" not in DATABASE_URL else s
-            try: 
+            try:
                 conn.execute(text(pg))
             except Exception as ex:
                 print(f"Migration skip: {pg} -> {ex}")
@@ -225,7 +230,7 @@ try:
             print(f"rider_locations create skip: {ex}")
         conn.commit()
         print("✅ Migration OK")
-except Exception as e: 
+except Exception as e:
     print(f"Migration Note: {e}")
 
 class RiderOtpRequest(BaseModel): phone: str
@@ -285,6 +290,7 @@ def get_store_by_id(store_id: str):
         return {"id": v.id, "storeId": v.store_id or v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories}
     finally:
         db.close()
+
 @app.get("/api/app-status")
 def app_status():
     return {"isUserAppLive": True, "isVendorAppLive": True, "isRiderAppLive": True, "status": "OK", "main_vendor": MAIN_VENDOR}
@@ -650,7 +656,6 @@ def get_vendor_products(vendor_id: str):
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
-# ✅ FAST - limit(50) + No DB Query in fix_item_image!
 @app.get("/api/vendor/orders/{vendor_id}")
 def get_vendor_orders(vendor_id: str):
     vendor_id = vendor_id.strip()
@@ -675,7 +680,6 @@ def get_vendor_orders(vendor_id: str):
     finally:
         db.close()
 
-# ✅ FAST - DB hi count / sum karega, Python nahi!
 @app.get("/api/vendor/stats/{vendor_id}")
 def vendor_stats(vendor_id: str):
     vendor_id = vendor_id.strip()
@@ -683,7 +687,6 @@ def vendor_stats(vendor_id: str):
         vendor_id = MAIN_VENDOR
     db = SessionLocal()
     try:
-        # Agar MAIN_VENDOR ke paas 0 Order hai to OLD se gin lo
         total_orders = db.query(func.count(Order.id)).filter(Order.vendor_id == vendor_id).scalar() or 0
         if total_orders == 0 and vendor_id == MAIN_VENDOR:
             vendor_id_for_stats = OLD_VENDOR
@@ -804,7 +807,7 @@ def rider_deliver_order(order_id: str, data: dict):
         o.status="Delivered"
         if o.rider_id:
             r=db.query(Rider).filter(Rider.id==o.rider_id).first()
-            if r: 
+            if r:
                 r.earning = (r.earning or 0) + (o.earning or 45)
                 r.total_deliveries = (r.total_deliveries or 0) + 1
         db.commit()
@@ -818,6 +821,7 @@ def get_all_riders_alias():
         rs=db.query(Rider).all()
         return [{"id": r.id, "name": r.name, "phone": r.phone, "is_verified": r.is_verified, "bike_number": r.bike_number, "earning": r.earning} for r in rs]
     finally: db.close()
+
 @app.get("/api/rider/all")
 def get_rider_all(): return get_all_riders_alias()
 @app.get("/api/admin/riders")
@@ -907,6 +911,7 @@ async def register_rider(rider_id: str = Form(...), name: str = Form(...), phone
         return {"status": "success", "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone, "bike_number": rider.bike_number, "is_verified": rider.is_verified}}
     finally: db.close()
 
+# ✅ FIX NO.2 - Photo fail hone par chhupake DEFAULT nahi lagayega
 @app.post("/api/vendor/products")
 @app.post("/vendor/add-product")
 async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str = Form(""), storeId: str = Form(""), name: str = Form(None), Product_Name: str = Form(None), price: float = Form(None), sell_price: float = Form(None), original_price: float = Form(0), discount: float = Form(0), discount_percent: float = Form(0), stock: int = Form(100), category: str = Form("General"), offer_text: str = Form(""), description: str = Form(""), image: UploadFile = File(None), image_file: UploadFile = File(None), file: UploadFile = File(None)):
@@ -935,7 +940,6 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
         final_discount = discount or discount_percent or 0
         final_discount = float(final_discount)
 
-        # --- FIREBASE WALA PART - YAHI BADLA HAI ---
         upload_file = image or image_file or file
         image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
@@ -946,10 +950,12 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
                 print(f"✅ Firebase Upload: {image_url}")
             except Exception as e:
                 print(f"❌ Firebase error: {e}")
-                image_url = DEFAULT_IMG
+                # Ab DEFAULT chhupake nahi lagayenge, saaf Error bhejenge taaki pata chale
+                raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)} - Firebase Rules check karo")
         else:
+            # Photo bheja hi nahi gaya toh DEFAULT lagega - Bulk wale isi me aate hai
+            print(f"⚠️ No photo file for {final_name} - Using DEFAULT_IMG")
             image_url = DEFAULT_IMG
-        # --- FIREBASE WALA PART KHATAM ---
 
         if not final_offer and final_discount:
             final_offer = f"{int(final_discount)}% OFF"
@@ -959,6 +965,8 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
         db.refresh(new_product)
         print(f"✅ PRODUCT ADDED: {final_name} - ₹{final_price} - {vendor_id} - Store:{final_store_id}")
         return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": image_url, "store_id": final_store_id, "vendor_id": vendor_id}
+    except HTTPException as he:
+        raise he
     except Exception as e:
         db.rollback()
         import traceback

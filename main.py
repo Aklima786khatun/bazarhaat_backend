@@ -25,15 +25,15 @@ if not firebase_admin._apps:
     except Exception as e:
         print(f"⚠️ Firebase Admin: {e}")
 
-# ✅ FIX NO.1 - make_public() HATA DIYA - YAHI PROBLEM THA
+# ✅ FIX NO.1 - Sahi Firebase URL - Rules isi pe kaam karenge
 def upload_to_firebase(file_obj, filename):
     bucket = storage.bucket()
     blob = bucket.blob(f"bazarhaat_products/{filename}")
     file_obj.seek(0)
     blob.upload_from_file(file_obj, content_type="image/jpeg")
-    # Naye Firebase me make_public() Error deta hai, isliye Public URL aise banayenge
-    # Bucket ko Firebase Console me Public karna hoga - Storage > Rules me allow read
-    return f"https://storage.googleapis.com/{bucket.name}/bazarhaat_products/{filename}"
+    from urllib.parse import quote
+    encoded_path = quote(f"bazarhaat_products/{filename}", safe='')
+    return f"https://firebasestorage.googleapis.com/v0/b/{bucket.name}/o/{encoded_path}?alt=media"
 
 DB_PASSWORD = os.getenv("DB_PASSWORD", "Bazarhaat@123")
 DATABASE_URL_ENV = os.getenv("DATABASE_URL")
@@ -74,9 +74,27 @@ def clean_phone(p: str) -> str:
     p = str(p).replace("+91","").replace(" ","").replace("-","").strip()
     return p[-10:] if len(p) >= 10 else p
 
-# ✅ FIX NO.3 - Agar image khali hai toh DEFAULT laga do, tuta icon nahi aayega
+# ✅ FIX - Purana storage.googleapis.com link ko naye firebasestorage link me badlo
+def fix_old_firebase_url(img: str) -> str:
+    if not img:
+        return img
+    if "storage.googleapis.com/" in img:
+        try:
+            after = img.split("storage.googleapis.com/")[1]
+            parts = after.split("/", 1)
+            bucket_name = parts[0]
+            path = parts[1] if len(parts) > 1 else ""
+            from urllib.parse import quote
+            encoded = quote(path, safe='')
+            return f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/{encoded}?alt=media"
+        except:
+            return img
+    if "via.placeholder.com" in img:
+        return ""
+    return img
+
 def product_to_dict(p):
-    img = p.image or ""
+    img = fix_old_firebase_url(p.image or "")
     if not img or img.strip() == "":
         img = DEFAULT_IMG
     return {"id": p.id, "name": p.name, "price": p.price, "original_price": p.original_price, "discount": p.discount, "offer_text": p.offer_text or "", "stock": p.stock, "image": img, "imageUrl": img, "category": p.category, "vendor_id": p.vendor_id, "vendorId": p.vendor_id, "store_id": getattr(p, "store_id", "") or "", "storeId": getattr(p, "store_id", "") or "", "description": p.description or ""}
@@ -84,6 +102,7 @@ def product_to_dict(p):
 def fix_item_image(item: dict, db=None):
     it = dict(item)
     img = it.get("image") or it.get("imageUrl") or it.get("image_url") or it.get("img") or it.get("photo") or ""
+    img = fix_old_firebase_url(img)
     if not img:
         img = DEFAULT_IMG
     it["image"] = img
@@ -911,7 +930,6 @@ async def register_rider(rider_id: str = Form(...), name: str = Form(...), phone
         return {"status": "success", "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone, "bike_number": rider.bike_number, "is_verified": rider.is_verified}}
     finally: db.close()
 
-# ✅ FIX NO.2 - Photo fail hone par chhupake DEFAULT nahi lagayega
 @app.post("/api/vendor/products")
 @app.post("/vendor/add-product")
 async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str = Form(""), storeId: str = Form(""), name: str = Form(None), Product_Name: str = Form(None), price: float = Form(None), sell_price: float = Form(None), original_price: float = Form(0), discount: float = Form(0), discount_percent: float = Form(0), stock: int = Form(100), category: str = Form("General"), offer_text: str = Form(""), description: str = Form(""), image: UploadFile = File(None), image_file: UploadFile = File(None), file: UploadFile = File(None)):
@@ -939,7 +957,6 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
         final_price = float(final_price)
         final_discount = discount or discount_percent or 0
         final_discount = float(final_discount)
-
         upload_file = image or image_file or file
         image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
@@ -950,13 +967,10 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
                 print(f"✅ Firebase Upload: {image_url}")
             except Exception as e:
                 print(f"❌ Firebase error: {e}")
-                # Ab DEFAULT chhupake nahi lagayenge, saaf Error bhejenge taaki pata chale
                 raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)} - Firebase Rules check karo")
         else:
-            # Photo bheja hi nahi gaya toh DEFAULT lagega - Bulk wale isi me aate hai
             print(f"⚠️ No photo file for {final_name} - Using DEFAULT_IMG")
             image_url = DEFAULT_IMG
-
         if not final_offer and final_discount:
             final_offer = f"{int(final_discount)}% OFF"
         new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
@@ -1083,6 +1097,7 @@ def migrate_vendor(old_id: str, new_id: str):
 @app.get("/api/admin/migrate-to-anamu")
 def migrate_to_anamu():
     return migrate_vendor(OLD_VENDOR, MAIN_VENDOR)
+
 @app.get("/api/admin/remove-sabzi-image")
 def remove_sabzi_image():
     db = SessionLocal()
@@ -1098,6 +1113,7 @@ def remove_sabzi_image():
         return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product se Sabzi wali photo hat gayi", "fixed": fixed}
     finally:
         db.close()
+
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__=="__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

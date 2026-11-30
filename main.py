@@ -1079,23 +1079,6 @@ def migrate_vendor(old_id: str, new_id: str):
         return {"success": False, "error": str(e)}
     finally:
         db.close()
-
-@app.get("/api/admin/restore-original-images")
-def restore_original():
-    db = SessionLocal()
-    try:
-        all_p = db.query(Product).all()
-        fixed = 0
-        for p in all_p:
-            img = (p.image or "").strip()
-            if "storage.googleapis.com" in img or "firebasestorage" in img:
-                continue
-            p.image = DEFAULT_IMG
-            fixed += 1
-        db.commit()
-        return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product ki purani wali photo wapas aa gayi", "fixed": fixed}
-    finally:
-        db.close()
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__=="__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

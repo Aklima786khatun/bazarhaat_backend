@@ -1079,6 +1079,11 @@ def migrate_vendor(old_id: str, new_id: str):
         return {"success": False, "error": str(e)}
     finally:
         db.close()
+
+@app.get("/api/admin/migrate-to-anamu")
+def migrate_to_anamu():
+    return migrate_vendor(OLD_VENDOR, MAIN_VENDOR)
+
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__=="__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

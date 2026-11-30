@@ -1,41 +1,26 @@
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime, date
-import json 
-import uvicorn, uuid, shutil, random, time, os
-from sqlalchemy import create_engine, Column, Integer, String, Text, Float, DateTime, Boolean, text, func
-from sqlalchemy.orm import declarative_base, sessionmaker
-from urllib.parse import quote_plus
-
-class OrderItemRequest(BaseModel):
-    customerName: str = "Customer"
-    customerPhone: Optional[str] = None
-    phone: Optional[str] = None
-    address: Optional[str] = ""
-    total: Optional[float] = 0
-    vendor_id: Optional[str] = "ANAMU7028"
-    items: Optional[List[dict]] = []
-    otp: Optional[str] = None
-
 import firebase_admin
-from firebase_admin import auth as firebase_auth
+from firebase_admin import auth as firebase_auth, credentials, storage
+
 if not firebase_admin._apps:
     try:
-        firebase_admin.initialize_app()
-        print("✅ Firebase Admin OK")
+        cred_json = os.getenv("FIREBASE_CREDENTIALS")
+        bucket_name = os.getenv("FIREBASE_BUCKET", "bazarhaat-rider.firebasestorage.app")
+        if cred_json:
+            cred = credentials.Certificate(json.loads(cred_json))
+            firebase_admin.initialize_app(cred, {'storageBucket': bucket_name})
+        else:
+            firebase_admin.initialize_app()
+        print("✅ Firebase Admin + Storage OK")
     except Exception as e:
         print(f"⚠️ Firebase Admin: {e}")
 
-import cloudinary
-import cloudinary.uploader
-cloudinary.config(
-  cloud_name = os.getenv("CLOUDINARY_CLOUD_NAME", "dxjexample"),
-  api_key = os.getenv("CLOUDINARY_API_KEY", "123456"),
-  api_secret = os.getenv("CLOUDINARY_API_SECRET", "abcdef")
-)
+def upload_to_firebase(file_obj, filename):
+    bucket = storage.bucket()
+    blob = bucket.blob(f"bazarhaat_products/{filename}")
+    file_obj.seek(0)
+    blob.upload_from_file(file_obj, content_type="image/jpeg")
+    blob.make_public()
+    return blob.public_url
 
 DB_PASSWORD = os.getenv("DB_PASSWORD", "Bazarhaat@123")
 DATABASE_URL_ENV = os.getenv("DATABASE_URL")
@@ -926,36 +911,45 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
         final_category = str(category or "General").strip()
         final_offer = str(offer_text or "").strip()
         final_desc = str(description or "").strip()
-        if not final_desc: final_desc = f"Fresh {final_name} - Premium Quality from BazarHaat"
+        if not final_desc:
+            final_desc = f"Fresh {final_name} - Premium Quality from BazarHaat"
         final_price = price
-        if final_price is None: final_price = sell_price
-        if final_price is None: final_price = 0
+        if final_price is None:
+            final_price = sell_price
+        if final_price is None:
+            final_price = 0
         final_price = float(final_price)
         final_discount = discount or discount_percent or 0
         final_discount = float(final_discount)
+
+        # --- FIREBASE WALA PART - YAHI BADLA HAI ---
         upload_file = image or image_file or file
         image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
             try:
-                result = cloudinary.uploader.upload(upload_file.file, folder="bazarhaat_products")
-                image_url = result.get("secure_url")
-            except Exception as ce:
-                print(f"❌ Cloudinary error: {ce}")
                 safe_name = os.path.basename(upload_file.filename).replace(" ", "_")
                 filename = f"{uuid.uuid4().hex[:8]}_{safe_name}"
-                path = os.path.join(UPLOAD_PRODUCTS, filename)
-                with open(path, "wb") as buffer: shutil.copyfileobj(upload_file.file, buffer)
-                image_url = f"/uploads/products/{filename}"
+                image_url = upload_to_firebase(upload_file.file, filename)
+                print(f"✅ Firebase Upload: {image_url}")
+            except Exception as e:
+                print(f"❌ Firebase error: {e}")
+                image_url = DEFAULT_IMG
         else:
             image_url = DEFAULT_IMG
-        if not final_offer and final_discount: final_offer = f"{int(final_discount)}% OFF"
+        # --- FIREBASE WALA PART KHATAM ---
+
+        if not final_offer and final_discount:
+            final_offer = f"{int(final_discount)}% OFF"
         new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
-        db.add(new_product); db.commit(); db.refresh(new_product)
+        db.add(new_product)
+        db.commit()
+        db.refresh(new_product)
         print(f"✅ PRODUCT ADDED: {final_name} - ₹{final_price} - {vendor_id} - Store:{final_store_id}")
         return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": image_url, "store_id": final_store_id, "vendor_id": vendor_id}
     except Exception as e:
         db.rollback()
-        import traceback; traceback.print_exc()
+        import traceback
+        traceback.print_exc()
         print(f"❌ Add product error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
     finally:

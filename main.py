@@ -1,5 +1,5 @@
 import os, json, random, time, uuid, shutil
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, quote
 from datetime import datetime, date
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
@@ -25,14 +25,12 @@ if not firebase_admin._apps:
     except Exception as e:
         print(f"⚠️ Firebase Admin: {e}")
 
-# ✅ FIX NO.1 - Sahi Firebase URL - Rules isi pe kaam karenge
-def upload_to_firebase(file_obj, filename):
+def upload_to_firebase(file_obj, filename, folder="bazarhaat_products"):
     bucket = storage.bucket()
-    blob = bucket.blob(f"bazarhaat_products/{filename}")
+    blob = bucket.blob(f"{folder}/{filename}")
     file_obj.seek(0)
     blob.upload_from_file(file_obj, content_type="image/jpeg")
-    from urllib.parse import quote
-    encoded_path = quote(f"bazarhaat_products/{filename}", safe='')
+    encoded_path = quote(f"{folder}/{filename}", safe='')
     return f"https://firebasestorage.googleapis.com/v0/b/{bucket.name}/o/{encoded_path}?alt=media"
 
 DB_PASSWORD = os.getenv("DB_PASSWORD", "Bazarhaat@123")
@@ -56,7 +54,7 @@ else:
 
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 Base = declarative_base()
-app = FastAPI(title="BazarHaat Backend v7 Final - ANAMU7028 - STORES FIXED - FAST", version="7.0.1")
+app = FastAPI(title="BazarHaat Backend v8 Final - DATABASE V2 - DOOR TO DOOR", version="8.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
 
 UPLOAD_BASE = "/tmp/uploads" if os.path.exists("/tmp") and os.access("/tmp", os.W_OK) else "uploads"
@@ -69,69 +67,70 @@ MAIN_VENDOR = "ANAMU7028"
 OLD_VENDOR = "VENDOR-1793297620"
 DEFAULT_IMG = "https://via.placeholder.com/500x500.png?text=BazarHaat"
 
+# ✅ FIX - 11 STORE - Sahi Naam - Backend se yahi jayega, Vendor ka Naam nahi
+FIXED_STORES = [
+    {"id": "BH-ST-001", "name": "Hatidhura", "address": "Hatidhura, Dhubri - 783332", "city": "Hatidhura, Dhubri", "pincode": "783332", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-002", "name": "Shimultapu", "address": "Shimultapu, Kokrajhar - 783361", "city": "Shimultapu, Kokrajhar", "pincode": "783361", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-003", "name": "Gossaigaon", "address": "Gossaigaon, Kokrajhar - 783360", "city": "Gossaigaon, Kokrajhar", "pincode": "783360", "lat": 26.4, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "RAJ2360"},
+    {"id": "BH-ST-004", "name": "Chapar", "address": "Chapar, Dhubri - 783348", "city": "Chapar, Dhubri", "pincode": "783348", "lat": 26.2, "lng": 90.0, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-005", "name": "Gauripur", "address": "Gauripur, Dhubri - 783331", "city": "Gauripur, Dhubri", "pincode": "783331", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-006", "name": "Golokganj", "address": "Golokganj, Dhubri - 783334", "city": "Golokganj, Dhubri", "pincode": "783334", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-007", "name": "Agomani", "address": "Agomani, Dhubri - 783335", "city": "Agomani, Dhubri", "pincode": "783335", "lat": 26.2, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-008", "name": "Dhubri - 1", "address": "Dhubri Town - Left - 783301", "city": "Dhubri Town - Left", "pincode": "783301", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-009", "name": "Dhubri - 2", "address": "Dhubri Town - Right - 783301", "city": "Dhubri Town - Right", "pincode": "783301", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-010", "name": "Kokrajhar - 1", "address": "Kokrajhar Town - Left - 783370", "city": "Kokrajhar Town - Left", "pincode": "783370", "lat": 26.4, "lng": 90.2, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
+    {"id": "BH-ST-011", "name": "Kokrajhar - 2", "address": "Kokrajhar Town - Right - 783370", "city": "Kokrajhar Town - Right", "pincode": "783370", "lat": 26.4, "lng": 90.2, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
+]
+
 def clean_phone(p: str) -> str:
     if not p: return ""
     p = str(p).replace("+91","").replace(" ","").replace("-","").strip()
     return p[-10:] if len(p) >= 10 else p
 
-# ✅ FIX - Purana storage.googleapis.com link ko naye firebasestorage link me badlo
 def fix_old_firebase_url(img: str) -> str:
-    if not img:
-        return img
+    if not img: return img
     if "storage.googleapis.com/" in img:
         try:
             after = img.split("storage.googleapis.com/")[1]
             parts = after.split("/", 1)
             bucket_name = parts[0]
             path = parts[1] if len(parts) > 1 else ""
-            from urllib.parse import quote
             encoded = quote(path, safe='')
             return f"https://firebasestorage.googleapis.com/v0/b/{bucket_name}/o/{encoded}?alt=media"
-        except:
-            return img
-    if "via.placeholder.com" in img:
-        return ""
+        except: return img
+    if "via.placeholder.com" in img: return ""
     return img
 
 def product_to_dict(p):
     img = fix_old_firebase_url(p.image or "")
-    if not img or img.strip() == "":
-        img = DEFAULT_IMG
+    if not img or img.strip() == "": img = DEFAULT_IMG
     return {"id": p.id, "name": p.name, "price": p.price, "original_price": p.original_price, "discount": p.discount, "offer_text": p.offer_text or "", "stock": p.stock, "image": img, "imageUrl": img, "category": p.category, "vendor_id": p.vendor_id, "vendorId": p.vendor_id, "store_id": getattr(p, "store_id", "") or "", "storeId": getattr(p, "store_id", "") or "", "description": p.description or ""}
 
 def fix_item_image(item: dict, db=None):
     it = dict(item)
     img = it.get("image") or it.get("imageUrl") or it.get("image_url") or it.get("img") or it.get("photo") or ""
     img = fix_old_firebase_url(img)
-    if not img:
-        img = DEFAULT_IMG
-    it["image"] = img
-    it["imageUrl"] = img
-    if not it.get("name"):
-        it["name"] = it.get("productName") or it.get("title") or "Product"
-    if it.get("qty") is None:
-        it["qty"] = it.get("quantity") or 1
-    if not it.get("vendor_id") and it.get("vendorId"):
-        it["vendor_id"] = it["vendorId"]
-    if not it.get("vendorId") and it.get("vendor_id"):
-        it["vendorId"] = it["vendor_id"]
+    if not img: img = DEFAULT_IMG
+    it["image"] = img; it["imageUrl"] = img
+    if not it.get("name"): it["name"] = it.get("productName") or it.get("title") or "Product"
+    if it.get("qty") is None: it["qty"] = it.get("quantity") or 1
+    if not it.get("vendor_id") and it.get("vendorId"): it["vendor_id"] = it["vendorId"]
+    if not it.get("vendorId") and it.get("vendor_id"): it["vendorId"] = it["vendor_id"]
     return it
 
 class Vendor(Base):
     __tablename__ = "vendors"
     id = Column(String, primary_key=True)
-    name = Column(String)
-    owner = Column(String)
-    phone = Column(String)
-    address = Column(String)
-    city = Column(String)
+    name = Column(String); owner = Column(String); phone = Column(String)
+    address = Column(String); city = Column(String)
     orders = Column(Integer, default=0)
-    isOnline = Column(Boolean, default=True)
-    isActive = Column(Boolean, default=True)
+    isOnline = Column(Boolean, default=True); isActive = Column(Boolean, default=True)
     status = Column(String, default="pending")
     categories = Column(String, default="General")
     password = Column(String, default="")
     store_id = Column(String, default="")
+    store_ids = Column(Text, default="[]")
+    lat = Column(Float, default=0); lng = Column(Float, default=0)
     created_at = Column(DateTime, default=datetime.now)
 
 class Product(Base):
@@ -139,8 +138,7 @@ class Product(Base):
     id = Column(Integer, primary_key=True, autoincrement=True); name = Column(String); price = Column(Float)
     original_price = Column(Float, nullable=True); discount = Column(Float, default=0); offer_text = Column(String, default="")
     stock = Column(Integer, default=100); image = Column(Text); category = Column(String, default="General"); vendor_id = Column(String)
-    description = Column(Text, default="")
-    store_id = Column(String, default="")
+    description = Column(Text, default=""); store_id = Column(String, default="")
 
 class Rider(Base):
     __tablename__ = "riders"
@@ -150,26 +148,24 @@ class Rider(Base):
     upi = Column(String, default=""); rating = Column(Float, default=4.8); total_deliveries = Column(Integer, default=0)
     earning = Column(Float, default=0.0); photo_url = Column(String, default=""); rc_url = Column(String, default="")
     license_url = Column(String, default=""); aadhaar_url = Column(String, default="")
+    current_lat = Column(Float, default=0); current_lng = Column(Float, default=0)
+    last_location_at = Column(DateTime, nullable=True)
 
 class Order(Base):
     __tablename__ = "orders"
     id = Column(String, primary_key=True)
-    otp = Column(String)
-    delivery_otp = Column(String)
-    pickup_otp = Column(String)
-    store_qr = Column(String)
-    amount = Column(Float)
-    customer = Column(String)
-    customer_phone = Column(String, index=True)
-    phone = Column(String)
+    otp = Column(String); delivery_otp = Column(String); pickup_otp = Column(String); store_qr = Column(String)
+    amount = Column(Float); customer = Column(String); customer_phone = Column(String, index=True); phone = Column(String)
     address = Column(Text)
+    house_no = Column(String, default=""); street = Column(String, default=""); landmark = Column(String, default=""); house_color = Column(String, default="")
+    town = Column(String, default="Hatidhura"); pincode = Column(String, default="783332")
+    customer_lat = Column(Float, default=0); customer_lng = Column(Float, default=0)
+    store_lat = Column(Float, default=0); store_lng = Column(Float, default=0)
     status = Column(String, default="New", index=True)
-    earning = Column(Float, default=45)
-    vendor_id = Column(String, index=True)
+    earning = Column(Float, default=0)
+    vendor_id = Column(String, index=True); store_id = Column(String, default="", index=True)
     rider_id = Column(String, nullable=True, index=True)
-    items = Column(Text, default="[]")
-    payment_method = Column(String, default="COD")
-    total_items = Column(Integer, default=1)
+    items = Column(Text, default="[]"); payment_method = Column(String, default="COD"); total_items = Column(Integer, default=1)
     created_at = Column(DateTime, default=datetime.now)
 
 class Payout(Base):
@@ -181,25 +177,24 @@ class Payout(Base):
 class RiderLocation(Base):
     __tablename__ = "rider_locations"
     id = Column(Integer, primary_key=True, autoincrement=True)
-    order_id = Column(String, index=True)
-    rider_id = Column(String, index=True)
-    lat = Column(Float)
-    lng = Column(Float)
-    updated_at = Column(DateTime, default=datetime.now)
+    order_id = Column(String, index=True); rider_id = Column(String, index=True)
+    lat = Column(Float); lng = Column(Float); updated_at = Column(DateTime, default=datetime.now)
 
 class Customer(Base):
     __tablename__ = "customers"
     id = Column(String, primary_key=True)
     name = Column(String, default="BazarHaat Customer")
-    phone = Column(String, unique=True, index=True)
-    email = Column(String, nullable=True)
-    address = Column(String, nullable=True)
-    town = Column(String, nullable=True, default="Hatidhura")
-    pincode = Column(String, nullable=True, default="783332")
+    phone = Column(String, unique=True, index=True); email = Column(String, nullable=True)
+    house_no = Column(String, default=""); street = Column(String, default=""); landmark = Column(String, default=""); house_color = Column(String, default="")
+    address = Column(String, nullable=True); town = Column(String, nullable=True, default="Hatidhura"); pincode = Column(String, nullable=True, default="783332")
+    lat = Column(Float, default=0); lng = Column(Float, default=0); profile_photo = Column(String, default="")
     created_at = Column(DateTime, default=datetime.now)
 
+class Setting(Base):
+    __tablename__ = "settings"
+    key = Column(String, primary_key=True); value = Column(String, default="true")
+
 Base.metadata.create_all(bind=engine)
-otp_store = {}; rider_otp_store = {}
 
 try:
     with engine.connect() as conn:
@@ -213,6 +208,9 @@ try:
             "ALTER TABLE riders ADD COLUMN bank_account VARCHAR DEFAULT ''",
             "ALTER TABLE riders ADD COLUMN ifsc VARCHAR DEFAULT ''",
             "ALTER TABLE riders ADD COLUMN upi VARCHAR DEFAULT ''",
+            "ALTER TABLE riders ADD COLUMN current_lat FLOAT DEFAULT 0",
+            "ALTER TABLE riders ADD COLUMN current_lng FLOAT DEFAULT 0",
+            "ALTER TABLE riders ADD COLUMN last_location_at TIMESTAMP",
             "ALTER TABLE products ADD COLUMN vendor_id VARCHAR",
             "ALTER TABLE products ADD COLUMN category VARCHAR DEFAULT 'General'",
             "ALTER TABLE products ADD COLUMN original_price FLOAT DEFAULT 0",
@@ -222,35 +220,54 @@ try:
             "ALTER TABLE products ADD COLUMN store_id VARCHAR DEFAULT ''",
             "ALTER TABLE customers ADD COLUMN town VARCHAR DEFAULT 'Hatidhura'",
             "ALTER TABLE customers ADD COLUMN pincode VARCHAR DEFAULT '783332'",
+            "ALTER TABLE customers ADD COLUMN house_no VARCHAR DEFAULT ''",
+            "ALTER TABLE customers ADD COLUMN street VARCHAR DEFAULT ''",
+            "ALTER TABLE customers ADD COLUMN landmark VARCHAR DEFAULT ''",
+            "ALTER TABLE customers ADD COLUMN house_color VARCHAR DEFAULT ''",
+            "ALTER TABLE customers ADD COLUMN lat FLOAT DEFAULT 0",
+            "ALTER TABLE customers ADD COLUMN lng FLOAT DEFAULT 0",
+            "ALTER TABLE customers ADD COLUMN profile_photo VARCHAR DEFAULT ''",
             "ALTER TABLE vendors ADD COLUMN status VARCHAR DEFAULT 'pending'",
             "ALTER TABLE vendors ADD COLUMN categories VARCHAR DEFAULT 'General'",
             "ALTER TABLE vendors ADD COLUMN created_at TIMESTAMP DEFAULT NOW()",
             "ALTER TABLE vendors ADD COLUMN password VARCHAR DEFAULT ''",
             "ALTER TABLE vendors ADD COLUMN store_id VARCHAR DEFAULT ''",
+            "ALTER TABLE vendors ADD COLUMN store_ids TEXT DEFAULT '[]'",
+            "ALTER TABLE vendors ADD COLUMN lat FLOAT DEFAULT 0",
+            "ALTER TABLE vendors ADD COLUMN lng FLOAT DEFAULT 0",
             "ALTER TABLE orders ADD COLUMN items TEXT DEFAULT '[]'",
             "ALTER TABLE orders ADD COLUMN payment_method VARCHAR DEFAULT 'COD'",
             "ALTER TABLE orders ADD COLUMN total_items INTEGER DEFAULT 1",
             "ALTER TABLE orders ADD COLUMN delivery_otp VARCHAR DEFAULT ''",
             "ALTER TABLE orders ADD COLUMN pickup_otp VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN store_id VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN house_no VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN street VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN landmark VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN house_color VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN town VARCHAR DEFAULT 'Hatidhura'",
+            "ALTER TABLE orders ADD COLUMN pincode VARCHAR DEFAULT '783332'",
+            "ALTER TABLE orders ADD COLUMN customer_lat FLOAT DEFAULT 0",
+            "ALTER TABLE orders ADD COLUMN customer_lng FLOAT DEFAULT 0",
+            "ALTER TABLE orders ADD COLUMN store_lat FLOAT DEFAULT 0",
+            "ALTER TABLE orders ADD COLUMN store_lng FLOAT DEFAULT 0",
         ]
         for s in stmts:
             pg = s.replace("ADD COLUMN", "ADD COLUMN IF NOT EXISTS") if "sqlite" not in DATABASE_URL else s
-            try:
-                conn.execute(text(pg))
-            except Exception as ex:
-                print(f"Migration skip: {pg} -> {ex}")
+            try: conn.execute(text(pg))
+            except Exception as ex: print(f"Migration skip: {pg} -> {ex}")
         try:
             if "sqlite" not in DATABASE_URL:
                 conn.execute(text("CREATE TABLE IF NOT EXISTS rider_locations (id SERIAL PRIMARY KEY, order_id VARCHAR, rider_id VARCHAR, lat FLOAT, lng FLOAT, updated_at TIMESTAMP DEFAULT NOW())"))
+                conn.execute(text("CREATE TABLE IF NOT EXISTS settings (key VARCHAR PRIMARY KEY, value VARCHAR DEFAULT 'true')"))
+                conn.execute(text("INSERT INTO settings (key,value) VALUES ('isUserAppLive','true'),('isVendorAppLive','true'),('isRiderAppLive','true'),('isMainWebsiteLive','true') ON CONFLICT (key) DO NOTHING"))
             else:
                 conn.execute(text("CREATE TABLE IF NOT EXISTS rider_locations (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id VARCHAR, rider_id VARCHAR, lat FLOAT, lng FLOAT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"))
-            print("✅ rider_locations table OK")
-        except Exception as ex:
-            print(f"rider_locations create skip: {ex}")
-        conn.commit()
-        print("✅ Migration OK")
-except Exception as e:
-    print(f"Migration Note: {e}")
+                conn.execute(text("CREATE TABLE IF NOT EXISTS settings (key VARCHAR PRIMARY KEY, value VARCHAR DEFAULT 'true')"))
+            print("✅ rider_locations + settings OK")
+        except Exception as ex: print(f"rider_locations create skip: {ex}")
+        conn.commit(); print("✅ Migration OK")
+except Exception as e: print(f"Migration Note: {e}")
 
 class RiderOtpRequest(BaseModel): phone: str
 class RiderOtpVerify(BaseModel): phone: str; otp: str
@@ -258,65 +275,78 @@ class FirebaseVerifyRequest(BaseModel): idToken: str; phone: str
 class CustomerLoginRequest(BaseModel): phone: str
 class CustomerVerifyRequest(BaseModel): phone: str; otp: str; name: Optional[str] = None
 class CustomerRegisterRequest(BaseModel):
-    phone: str
-    name: str
-    town: Optional[str] = "Hatidhura"
-    address: Optional[str] = ""
-    pincode: Optional[str] = "783332"
+    phone: str; name: str; town: Optional[str] = "Hatidhura"; address: Optional[str] = ""; pincode: Optional[str] = "783332"
+    house_no: Optional[str] = ""; street: Optional[str] = ""; landmark: Optional[str] = ""; house_color: Optional[str] = ""
+    lat: Optional[float] = 0; lng: Optional[float] = 0; profile_photo: Optional[str] = ""
 class PlaceOrderRequest(BaseModel):
-    phone: str
-    cart: List[dict]
-    total: float
-    address: Optional[str] = ""
-    payment_id: Optional[str] = "COD"
-    vendor_id: Optional[str] = None
-    town: Optional[str] = None
-    zone: Optional[str] = None
-    customerName: Optional[str] = None
-    customer_name: Optional[str] = None
-    name: Optional[str] = None
-    customerPhone: Optional[str] = None
-    pincode: Optional[str] = None
+    phone: str; cart: List[dict]; total: float; address: Optional[str] = ""; payment_id: Optional[str] = "COD"
+    vendor_id: Optional[str] = None; store_id: Optional[str] = None; storeId: Optional[str] = None
+    town: Optional[str] = None; zone: Optional[str] = None
+    house_no: Optional[str] = ""; street: Optional[str] = ""; landmark: Optional[str] = ""; house_color: Optional[str] = ""
+    lat: Optional[float] = 0; lng: Optional[float] = 0; customer_lat: Optional[float] = 0; customer_lng: Optional[float] = 0
+    customerName: Optional[str] = None; customer_name: Optional[str] = None; name: Optional[str] = None; customerPhone: Optional[str] = None; pincode: Optional[str] = None
 class ApproveRiderRequest(BaseModel):
-    rider_id: Optional[str] = None
-    id: Optional[str] = None
-    is_verified: Optional[bool] = True
+    rider_id: Optional[str] = None; id: Optional[str] = None; is_verified: Optional[bool] = True
 
 @app.get("/")
-def home():
-    return {"message": "BazarHaat Backend v7 Final - FAST", "status": "OK"}
+def home(): return {"message": "BazarHaat Backend v8 Final - DATABASE V2 - DOOR TO DOOR", "status": "OK"}
 
+# ✅ FIX 4 - /api/stores ab Vendor nahi, 11 Sahi Store bhejega
 @app.get("/api/stores")
 def get_stores():
-    db = SessionLocal()
-    try:
-        all_v = db.query(Vendor).filter(Vendor.status == "approved").all()
-        return [{"id": v.id, "storeId": v.store_id or v.id, "store_id": v.store_id or v.id, "vendorId": v.id, "vendor_id": v.id, "name": v.name, "owner": v.owner, "ownerName": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "isOnline": v.isOnline, "isActive": v.isActive} for v in all_v]
-    finally:
-        db.close()
+    out = []
+    for s in FIXED_STORES:
+        out.append({
+            "id": s["id"], "store_id": s["id"], "storeId": s["id"],
+            "vendorId": s["vendorId"], "vendor_id": s["vendorId"],
+            "name": s["name"], "address": s["address"], "city": s["address"],
+            "pincode": s["pincode"], "lat": s["lat"], "lng": s["lng"],
+            "customerRadiusKm": s["customerRadiusKm"], "radius_km": s["customerRadiusKm"],
+            "status": "LIVE", "is_active": True, "owner": "", "phone": "",
+        })
+    return out
 
 @app.get("/api/store/{store_id}")
 def get_store_by_id(store_id: str):
+    for s in FIXED_STORES:
+        if s["id"] == store_id:
+            return {"id": s["id"], "storeId": s["id"], "vendorId": s["vendorId"], "name": s["name"], "owner": "", "phone": "", "city": s["address"], "address": s["address"], "status": "LIVE", "categories": "General", "lat": s["lat"], "lng": s["lng"]}
     db = SessionLocal()
     try:
         v = db.query(Vendor).filter(Vendor.id == store_id).first()
-        if not v:
-            v = db.query(Vendor).filter(Vendor.store_id == store_id).first()
-        if not v:
-            raise HTTPException(status_code=404, detail="Store not found")
-        if v.status != "approved":
-            raise HTTPException(status_code=404, detail="Store not approved yet")
-        return {"id": v.id, "storeId": v.store_id or v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories}
-    finally:
-        db.close()
+        if not v: v = db.query(Vendor).filter(Vendor.store_id == store_id).first()
+        if not v: raise HTTPException(status_code=404, detail="Store not found")
+        return {"id": v.id, "storeId": v.store_id or v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "lat": v.lat or 0, "lng": v.lng or 0}
+    finally: db.close()
 
 @app.get("/api/app-status")
 def app_status():
-    return {"isUserAppLive": True, "isVendorAppLive": True, "isRiderAppLive": True, "status": "OK", "main_vendor": MAIN_VENDOR}
+    db = SessionLocal()
+    try:
+        rows = db.query(Setting).all(); d = {r.key: (r.value == "true") for r in rows}
+        return {"isUserAppLive": d.get("isUserAppLive", True), "isVendorAppLive": d.get("isVendorAppLive", True), "isRiderAppLive": d.get("isRiderAppLive", True), "status": "OK", "main_vendor": MAIN_VENDOR}
+    finally: db.close()
 
 @app.get("/api/status")
-def status_api():
-    return {"status": "OK", "message": "BazarHaat Backend Live"}
+def status_api(): return {"status": "OK", "message": "BazarHaat Backend Live"}
+
+@app.post("/api/customer/auth/firebase-verify")
+def firebase_verify_customer(req: FirebaseVerifyRequest):
+    db = SessionLocal()
+    try:
+        phone = clean_phone(req.phone)
+        try:
+            decoded = firebase_auth.verify_id_token(req.idToken)
+            phone = clean_phone(decoded.get("phone_number",""))
+        except: raise HTTPException(status_code=401, detail="Invalid Firebase Token")
+        if len(phone)!=10: raise HTTPException(status_code=400, detail=f"Invalid phone: {phone}")
+        c = db.query(Customer).filter(Customer.phone == phone).first()
+        if not c:
+            c = Customer(id=f"CUST-{uuid.uuid4().hex[:6].upper()}", phone=phone, name="BazarHaat Customer")
+            db.add(c); db.commit(); db.refresh(c)
+            return {"success": True, "isNewUser": True, "customer": {"id": c.id, "phone": c.phone, "name": c.name}}
+        return {"success": True, "isNewUser": False, "customer": {"id": c.id, "phone": c.phone, "name": c.name, "town": c.town, "address": c.address or "", "house_no": c.house_no or "", "street": c.street or "", "landmark": c.landmark or "", "house_color": c.house_color or "", "lat": c.lat or 0, "lng": c.lng or 0, "pincode": c.pincode or "783332", "profile_photo": c.profile_photo or ""}}
+    finally: db.close()
 
 @app.post("/api/rider/auth/firebase-verify")
 def firebase_verify_rider(req: FirebaseVerifyRequest):
@@ -326,7 +356,7 @@ def firebase_verify_rider(req: FirebaseVerifyRequest):
         try:
             decoded = firebase_auth.verify_id_token(req.idToken)
             phone = clean_phone(decoded.get("phone_number",""))
-        except: pass
+        except: raise HTTPException(status_code=401, detail="Invalid Firebase Token")
         if len(phone)!=10: raise HTTPException(status_code=400, detail=f"Invalid phone: {phone}")
         rider = db.query(Rider).filter(Rider.phone == phone).first()
         if not rider:
@@ -335,43 +365,6 @@ def firebase_verify_rider(req: FirebaseVerifyRequest):
             db.add(rider); db.commit(); db.refresh(rider)
             return {"success": True, "rider_id": rider.id, "isNewUser": True, "profileExists": False}
         return {"success": True, "rider_id": rider.id, "isNewUser": False, "profileExists": bool(rider.name and rider.bike_number), "is_verified": rider.is_verified}
-    finally: db.close()
-
-@app.post("/api/rider/auth/send-otp")
-def rider_send_otp(req: RiderOtpRequest):
-    phone = clean_phone(req.phone)
-    otp = str(random.randint(100000, 999999))
-    rider_otp_store[phone] = {"otp": otp, "time": time.time()}
-    print(f"🔐 RIDER OTP {phone} = {otp}")
-    return {"success": True, "message": "OTP sent", "otp": otp, "demo_otp": "123456", "phone": phone}
-
-@app.post("/api/rider/auth/verify-otp")
-def rider_verify_otp(req: RiderOtpVerify):
-    phone = clean_phone(req.phone)
-    if req.otp == "123456":
-        db = SessionLocal()
-        try:
-            rider = db.query(Rider).filter(Rider.phone == phone).first()
-            if not rider:
-                new_id = f"RIDER-{phone[-4:]}-{uuid.uuid4().hex[:3].upper()}"
-                rider = Rider(id=new_id, phone=phone, is_verified=False, earning=0)
-                db.add(rider); db.commit(); db.refresh(rider)
-                return {"success": True, "rider_id": rider.id, "isNewUser": True, "profileExists": False}
-            return {"success": True, "rider_id": rider.id, "isNewUser": False, "profileExists": bool(rider.name and rider.bike_number), "is_verified": rider.is_verified}
-        finally: db.close()
-    saved = rider_otp_store.get(phone)
-    if not saved: raise HTTPException(status_code=400, detail="OTP not sent")
-    if time.time() - saved["time"] > 300: raise HTTPException(status_code=400, detail="Expired")
-    if saved["otp"]!= req.otp: raise HTTPException(status_code=400, detail="Invalid OTP")
-    del rider_otp_store[phone]
-    db = SessionLocal()
-    try:
-        rider = db.query(Rider).filter(Rider.phone == phone).first()
-        if not rider:
-            new_id = f"RIDER-{phone[-4:]}-{uuid.uuid4().hex[:3].upper()}"
-            rider = Rider(id=new_id, phone=phone, is_verified=False, earning=0)
-            db.add(rider); db.commit(); db.refresh(rider)
-        return {"success": True, "rider_id": rider.id}
     finally: db.close()
 
 @app.get("/api/rider/profile/{rider_id}")
@@ -383,7 +376,7 @@ def get_rider_profile(rider_id: str):
         if not rider: rider = db.query(Rider).filter(Rider.phone == clean).first()
         if not rider: rider = db.query(Rider).filter(Rider.phone == rider_id).first()
         if not rider: return {"not_found": True, "is_verified": False}
-        return {"rider_id": rider.id, "phone": rider.phone, "name": rider.name, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "earning": float(rider.earning or 0), "total_deliveries": int(rider.total_deliveries or 0), "rating": float(rider.rating or 4.8), "vehicle": rider.vehicle or "", "upi": rider.upi or "", "bank_account": rider.bank_account or "", "ifsc": rider.ifsc or ""}
+        return {"rider_id": rider.id, "phone": rider.phone, "name": rider.name, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "earning": float(rider.earning or 0), "total_deliveries": int(rider.total_deliveries or 0), "rating": float(rider.rating or 4.8), "vehicle": rider.vehicle or "", "upi": rider.upi or "", "bank_account": rider.bank_account or "", "ifsc": rider.ifsc or "", "photo_url": rider.photo_url or "", "current_lat": rider.current_lat or 0, "current_lng": rider.current_lng or 0}
     finally: db.close()
 
 @app.post("/api/customer/register")
@@ -395,47 +388,14 @@ def register_customer(req: CustomerRegisterRequest):
         existing = db.query(Customer).filter(Customer.phone == phone).first()
         if existing:
             existing.name=req.name; existing.town=req.town; existing.address=req.address; existing.pincode=req.pincode or "783332"
+            existing.house_no=req.house_no or ""; existing.street=req.street or ""; existing.landmark=req.landmark or ""; existing.house_color=req.house_color or ""
+            existing.lat=req.lat or 0; existing.lng=req.lng or 0; existing.profile_photo=req.profile_photo or ""
             db.commit(); db.refresh(existing)
             return {"success": True, "message": "Already registered", "customer": {"id": existing.id, "phone": existing.phone, "name": existing.name, "town": existing.town, "pincode": existing.pincode}}
-        new_customer = Customer(id=f"CUST-{uuid.uuid4().hex[:6].upper()}", phone=phone, name=req.name, town=req.town or "Hatidhura", address=req.address or "", pincode=req.pincode or "783332")
+        new_customer = Customer(id=f"CUST-{uuid.uuid4().hex[:6].upper()}", phone=phone, name=req.name, town=req.town or "Hatidhura", address=req.address or "", pincode=req.pincode or "783332", house_no=req.house_no or "", street=req.street or "", landmark=req.landmark or "", house_color=req.house_color or "", lat=req.lat or 0, lng=req.lng or 0, profile_photo=req.profile_photo or "")
         db.add(new_customer); db.commit(); db.refresh(new_customer)
         print(f"✅ NEW CUSTOMER REGISTERED: {phone} - {req.name}")
         return {"success": True, "customer": {"id": new_customer.id, "phone": new_customer.phone, "name": new_customer.name, "town": new_customer.town, "pincode": new_customer.pincode, "address": new_customer.address}}
-    finally: db.close()
-
-@app.post("/api/customer/send-otp")
-def send_customer_otp(req: CustomerLoginRequest):
-    phone = clean_phone(req.phone)
-    if len(phone)!=10: raise HTTPException(status_code=400, detail="Invalid phone")
-    db = SessionLocal()
-    try:
-        customer = db.query(Customer).filter(Customer.phone == phone).first()
-        if not customer:
-            raise HTTPException(status_code=404, detail="Number not registered - Pehle Create Account karo")
-        otp = str(random.randint(1000, 9999))
-        otp_store[phone] = {"otp": otp, "time": time.time()}
-        print(f"🔐 CUSTOMER OTP {phone} = {otp} (10 min valid) - {customer.name}")
-        return {"success": True, "message": "OTP sent - 10 min valid", "otp": otp, "phone": phone, "name": customer.name}
-    finally: db.close()
-
-@app.post("/api/customer/verify-otp")
-def verify_customer_otp(req: CustomerVerifyRequest):
-    phone = clean_phone(req.phone)
-    db = SessionLocal()
-    try:
-        saved = otp_store.get(phone)
-        if saved is None: raise HTTPException(status_code=400, detail="OTP not sent - Send OTP first")
-        if isinstance(saved, dict):
-            if time.time() - saved["time"] > 600:
-                otp_store.pop(phone, None)
-                raise HTTPException(status_code=400, detail="OTP expired - 10 min over, Resend karo")
-            stored_otp = saved["otp"]
-        else: stored_otp = saved
-        if str(req.otp)!=str(stored_otp): raise HTTPException(status_code=400, detail="Wrong OTP")
-        customer = db.query(Customer).filter(Customer.phone == phone).first()
-        if not customer: raise HTTPException(status_code=404, detail="Number not registered")
-        otp_store.pop(phone, None)
-        return {"success": True, "customer": {"id": customer.id, "phone": customer.phone, "name": customer.name, "town": customer.town or "Hatidhura", "pincode": customer.pincode or "783332", "address": customer.address or ""}, "token": f"token_{customer.id}_{int(time.time())}"}
     finally: db.close()
 
 @app.post("/api/customer/place-order")
@@ -446,48 +406,44 @@ def customer_place_order(req: PlaceOrderRequest):
         customer = db.query(Customer).filter(Customer.phone == phone).first()
         if not customer:
             cust_name = req.customerName or req.customer_name or req.name or "Customer"
-            customer = Customer(id=f"CUST-{uuid.uuid4().hex[:6].upper()}", phone=phone, name=cust_name, town=req.town or "Hatidhura", address=req.address or "", pincode=req.pincode or "783332")
+            customer = Customer(id=f"CUST-{uuid.uuid4().hex[:6].upper()}", phone=phone, name=cust_name, town=req.town or "Hatidhura", address=req.address or "", pincode=req.pincode or "783332", house_no=req.house_no or "", street=req.street or "", landmark=req.landmark or "", house_color=req.house_color or "", lat=req.lat or req.customer_lat or 0, lng=req.lng or req.customer_lng or 0)
             db.add(customer); db.commit(); db.refresh(customer)
         real_name = req.customerName or req.customer_name or req.name or customer.name or "Customer"
-        if real_name in ["", "User", "user"]:
-            real_name = customer.name
+        if real_name in ["", "User", "user"]: real_name = customer.name
         vendor_id = MAIN_VENDOR
-        if req.vendor_id and req.vendor_id.strip() not in ["", OLD_VENDOR]:
-            vendor_id = str(req.vendor_id).strip()
+        if req.vendor_id and req.vendor_id.strip() not in ["", OLD_VENDOR]: vendor_id = str(req.vendor_id).strip()
         elif req.cart and len(req.cart) > 0:
             first_item = req.cart[0]
             vid = first_item.get("vendor_id") or first_item.get("vendorId") or ""
-            if vid and str(vid).strip() not in ["", OLD_VENDOR]:
-                vendor_id = str(vid).strip()
-            elif vid and str(vid).strip() == OLD_VENDOR:
-                vendor_id = MAIN_VENDOR
+            if vid and str(vid).strip() not in ["", OLD_VENDOR]: vendor_id = str(vid).strip()
+            elif vid and str(vid).strip() == OLD_VENDOR: vendor_id = MAIN_VENDOR
+        store_id = (req.store_id or req.storeId or "").strip()
+        if not store_id and req.cart and len(req.cart) > 0:
+            store_id = str(req.cart[0].get("store_id") or req.cart[0].get("storeId") or "").strip()
+        if not store_id:
+            v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
+            if v and v.store_id: store_id = v.store_id
         order_id = f"BH-{random.randint(100,999)}-{uuid.uuid4().hex[:3].upper()}"
         delivery_otp = str(random.randint(1000,9999))
         total = req.total or sum([float(i.get('price',0))*int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in req.cart])
         full_address = req.address or customer.address or ""
-        town = req.town or customer.town or "Hatidhura"
-        pincode = req.pincode or customer.pincode or "783332"
-        if town and town not in full_address:
-            full_address = f"{full_address}, {town}" if full_address else town
-        if pincode and pincode not in full_address:
-            full_address = f"{full_address} - {pincode}"
-        if not full_address:
-            full_address = f"{town} - {pincode}"
+        town = req.town or customer.town or "Hatidhura"; pincode = req.pincode or customer.pincode or "783332"
+        if town and town not in full_address: full_address = f"{full_address}, {town}" if full_address else town
+        if pincode and pincode not in full_address: full_address = f"{full_address} - {pincode}"
+        if not full_address: full_address = f"{town} - {pincode}"
         fixed_cart = [fix_item_image(it, None) for it in (req.cart or [])]
         for it in fixed_cart:
-            if not it.get("vendor_id"):
-                it["vendor_id"] = vendor_id
-                it["vendorId"] = vendor_id
-        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, status="New", earning=45, vendor_id=vendor_id, items=json.dumps(fixed_cart), payment_method=req.payment_id or "COD", total_items=len(fixed_cart))
+            if not it.get("vendor_id"): it["vendor_id"] = vendor_id; it["vendorId"] = vendor_id
+            if not it.get("store_id") and store_id: it["store_id"] = store_id; it["storeId"] = store_id
+        earning = round(total * 0.10, 2)
+        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.house_no or customer.house_no or "", street=req.street or customer.street or "", landmark=req.landmark or customer.landmark or "", house_color=req.house_color or customer.house_color or "", town=town, pincode=pincode, customer_lat=req.customer_lat or req.lat or customer.lat or 0, customer_lng=req.customer_lng or req.lng or customer.lng or 0, status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_cart), payment_method=req.payment_id or "COD", total_items=len(fixed_cart))
         db.add(new_order); db.commit()
-        print(f"🛒 NEW ORDER {order_id} -> Vendor {vendor_id} - {real_name} - ₹{total}")
-        return {"success": True, "id": order_id, "order_id": order_id, "otp": delivery_otp, "delivery_otp": delivery_otp, "vendor_id": vendor_id, "customer": real_name, "address": full_address}
-    finally:
-        db.close()
+        print(f"🛒 NEW ORDER {order_id} -> Vendor {vendor_id} Store {store_id} - {real_name} - ₹{total} - Earning ₹{earning}")
+        return {"success": True, "id": order_id, "order_id": order_id, "vendor_id": vendor_id, "store_id": store_id, "customer": real_name, "address": full_address, "delivery_otp": delivery_otp}
+    finally: db.close()
 
 @app.post("/api/customer/order")
-def customer_place_order_alias(req: PlaceOrderRequest):
-    return customer_place_order(req)
+def customer_place_order_alias(req: PlaceOrderRequest): return customer_place_order(req)
 
 @app.post("/api/orders")
 def place_order_generic(req: dict):
@@ -498,27 +454,23 @@ def place_order_generic(req: dict):
         delivery_otp = str(req.get("otp")) if req.get("otp") else str(random.randint(1000,9999))
         items_list = req.get("items") or req.get("cart") or []
         total = req.get("total") or 0
-        if total == 0 and items_list:
-            total = sum([float(i.get('price',0)) * int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in items_list])
+        if total == 0 and items_list: total = sum([float(i.get('price',0)) * int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in items_list])
         vendor_id = req.get("vendor_id") or MAIN_VENDOR
-        if vendor_id == OLD_VENDOR:
-            vendor_id = MAIN_VENDOR
+        if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
+        store_id = str(req.get("store_id") or req.get("storeId") or "").strip()
         cust = db.query(Customer).filter(Customer.phone == phone).first()
         real_name = req.get("customerName") or "Customer"
-        if (not real_name or real_name in ["User", "Customer"]) and cust:
-            real_name = cust.name
+        if (not real_name or real_name in ["User", "Customer"]) and cust: real_name = cust.name
         full_address = req.get("address") or (cust.address if cust else "") or "Hatidhura - 783332"
         fixed_items = [fix_item_image(it, None) for it in (items_list or [])]
         for it in fixed_items:
-            if not it.get("vendor_id"):
-                it["vendor_id"] = vendor_id
-        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, status="New", earning=45, vendor_id=vendor_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items))
+            if not it.get("vendor_id"): it["vendor_id"] = vendor_id
+        earning = round(float(total) * 0.10, 2)
+        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.get("house_no") or "", street=req.get("street") or "", landmark=req.get("landmark") or "", town=req.get("town") or "Hatidhura", pincode=req.get("pincode") or "783332", customer_lat=float(req.get("customer_lat") or req.get("lat") or 0), customer_lng=float(req.get("customer_lng") or req.get("lng") or 0), status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items))
         db.add(new_order); db.commit()
-        return {"success": True, "id": order_id, "order_id": order_id, "otp": delivery_otp, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id}
+        return {"success": True, "id": order_id, "order_id": order_id, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id, "store_id": store_id}
     except Exception as e:
-        db.rollback()
-        print(f"❌ /api/orders Error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        db.rollback(); print(f"❌ /api/orders Error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
 
 @app.get("/api/rider/location/{order_id}")
@@ -526,139 +478,149 @@ def get_rider_location(order_id: str):
     db = SessionLocal()
     try:
         loc = db.query(RiderLocation).filter(RiderLocation.order_id == order_id).order_by(RiderLocation.updated_at.desc()).first()
-        if not loc:
-            return {"found": False, "order_id": order_id}
+        if not loc: return {"found": False, "order_id": order_id}
         return {"found": True, "order_id": loc.order_id, "rider_id": loc.rider_id, "lat": loc.lat, "lng": loc.lng, "updated_at": loc.updated_at.isoformat() if loc.updated_at else ""}
-    finally:
-        db.close()
+    finally: db.close()
+
+@app.post("/api/rider/location/update")
+def update_rider_location(data: dict):
+    db = SessionLocal()
+    try:
+        rider_id = str(data.get("rider_id") or ""); lat = float(data.get("lat") or 0); lng = float(data.get("lng") or 0); order_id = str(data.get("order_id") or "")
+        r = db.query(Rider).filter(Rider.id == rider_id).first()
+        if r: r.current_lat = lat; r.current_lng = lng; r.last_location_at = datetime.now()
+        db.add(RiderLocation(order_id=order_id, rider_id=rider_id, lat=lat, lng=lng, updated_at=datetime.now()))
+        db.commit(); return {"success": True}
+    finally: db.close()
 
 @app.get("/api/vendors")
 def get_vendors():
     db = SessionLocal()
     try:
         vs = db.query(Vendor).filter(Vendor.status == "approved").all()
-        return [{"id": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "storeId": v.store_id or ""} for v in vs]
+        return [{"id": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "storeId": v.store_id or "", "lat": v.lat or 0, "lng": v.lng or 0} for v in vs]
     finally: db.close()
 
+# ✅ FIX 1 - storeName field joda - warna Store ka Naam Owner ka Naam ban jata tha
 class VendorRegisterRequest(BaseModel):
-    storeId: Optional[str] = ""
-    store_id: Optional[str] = ""
-    ownerName: Optional[str] = ""
-    owner: Optional[str] = ""
-    name: Optional[str] = ""
-    mobile: Optional[str] = ""
-    phone: Optional[str] = ""
-    password: Optional[str] = ""
-    userId: Optional[str] = ""
-    user_id: Optional[str] = ""
-    city: Optional[str] = "Hatidhura"
-    address: Optional[str] = ""
-    categories: Optional[List[str]] = []
+    storeId: Optional[str] = ""; store_id: Optional[str] = ""; storeName: Optional[str] = ""; store_name: Optional[str] = ""
+    ownerName: Optional[str] = ""; owner: Optional[str] = ""; name: Optional[str] = ""
+    mobile: Optional[str] = ""; phone: Optional[str] = ""; password: Optional[str] = ""; userId: Optional[str] = ""; user_id: Optional[str] = ""
+    vendorId: Optional[str] = ""; vendor_id: Optional[str] = ""
+    city: Optional[str] = "Hatidhura"; address: Optional[str] = ""; categories: Optional[List[str]] = []
+    lat: Optional[float] = 0; lng: Optional[float] = 0
 
 class VendorLoginRequest(BaseModel):
-    userId: Optional[str] = ""
-    user_id: Optional[str] = ""
-    vendorId: Optional[str] = ""
-    mobile: Optional[str] = ""
-    phone: Optional[str] = ""
-    password: Optional[str] = ""
-    userName: Optional[str] = ""
+    userId: Optional[str] = ""; user_id: Optional[str] = ""; vendorId: Optional[str] = ""; mobile: Optional[str] = ""; phone: Optional[str] = ""; password: Optional[str] = ""; userName: Optional[str] = ""
 
+# ✅ FIX 2 - PASSWORD WALI GADBAD YAHIN THI - Phone pehle se hone pe Password Update nahi hota tha
 @app.post("/api/vendor/register")
 def vendor_register(req: VendorRegisterRequest):
     db = SessionLocal()
     try:
         phone = clean_phone(req.mobile or req.phone or "")
         owner_name = req.ownerName or req.owner or req.name or ""
-        store_name = req.name or owner_name or "BazarHaat Store"
-        user_id = req.userId or req.user_id or ""
-        store_id = req.storeId or req.store_id or ""
-        pwd = req.password or ""
-        if len(phone) != 10:
-            raise HTTPException(status_code=400, detail="Invalid phone - 10 digit chahiye")
+        store_name = req.storeName or req.store_name or req.name or owner_name or "BazarHaat Store"
+        user_id = (req.userId or req.user_id or req.vendorId or req.vendor_id or "").strip().upper()
+        store_id = (req.storeId or req.store_id or "").strip()
+        pwd = (req.password or "").strip()
+        if len(phone) != 10: raise HTTPException(status_code=400, detail="Invalid phone - 10 digit chahiye")
+        if not pwd: raise HTTPException(status_code=400, detail="Password chahiye - Password khaali hai")
+        # Phone se pehle se hai toh Password bhi UPDATE karo
         existing = db.query(Vendor).filter(Vendor.phone == phone).first()
         if existing:
-            return {"success": True, "vendorId": existing.id, "vendor_id": existing.id, "userId": existing.id, "status": existing.status, "message": "Already exists"}
+            try: old_list = json.loads(existing.store_ids or "[]")
+            except: old_list = []
+            if store_id and store_id not in old_list: old_list.append(store_id)
+            existing.password = pwd
+            existing.store_ids = json.dumps(old_list)
+            if store_id and not existing.store_id: existing.store_id = store_id
+            if owner_name: existing.owner = owner_name
+            db.commit()
+            return {"success": True, "vendorId": existing.id, "vendor_id": existing.id, "userId": existing.id, "status": existing.status, "storeIds": old_list, "message": "Password Update ho gaya - Ab naye Password se Login karo"}
+        # ID se bhi check karo - Dono se ek hi Account na bane
+        if user_id:
+            by_id = db.query(Vendor).filter(Vendor.id == user_id).first()
+            if by_id:
+                by_id.password = pwd; by_id.phone = phone
+                if owner_name: by_id.owner = owner_name
+                if store_id: by_id.store_id = store_id
+                db.commit()
+                return {"success": True, "vendorId": by_id.id, "userId": by_id.id, "status": by_id.status, "message": "Password Update ho gaya"}
         vendor_id = user_id if user_id else f"VENDOR-{int(time.time())}"
-        new_vendor = Vendor(id=vendor_id, name=store_name, owner=owner_name, phone=phone, address=req.address or "", city=req.city or "Hatidhura", categories=",".join(req.categories) if req.categories else "General", status="pending", isOnline=False, isActive=True, orders=0, password=pwd, store_id=store_id)
+        new_vendor = Vendor(id=vendor_id, name=store_name, owner=owner_name, phone=phone, address=req.address or "", city=req.city or "Hatidhura", categories=",".join(req.categories) if req.categories else "General", status="pending", isOnline=False, isActive=True, orders=0, password=pwd, store_id=store_id, store_ids=json.dumps([store_id] if store_id else []), lat=req.lat or 0, lng=req.lng or 0)
         db.add(new_vendor); db.commit()
-        return {"success": True, "vendorId": vendor_id, "vendor_id": vendor_id, "userId": vendor_id, "status": "pending", "message": "Account Created - Pending Approval"}
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        db.rollback()
-        print(f"❌ Vendor register error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        db.close()
+        return {"success": True, "vendorId": vendor_id, "vendor_id": vendor_id, "userId": vendor_id, "status": "pending", "storeIds": [store_id] if store_id else [], "message": "Account Created - Pending Approval"}
+    except HTTPException as he: raise he
+    except Exception as e: db.rollback(); print(f"❌ Vendor register error: {e}"); raise HTTPException(status_code=500, detail=str(e))
+    finally: db.close()
 
+# ✅ FIX 3 - Login me Password ka Space / Chhota-Bada Fix
 @app.post("/api/vendor/login")
 def vendor_login(req: VendorLoginRequest):
     db = SessionLocal()
     try:
-        uid = (req.userId or req.user_id or req.vendorId or req.userName or "").strip()
-        phone = clean_phone(req.mobile or req.phone or "")
-        pwd = req.password or ""
-        v = None
-        if uid:
-            v = db.query(Vendor).filter(Vendor.id == uid).first()
-        if not v and phone:
-            v = db.query(Vendor).filter(Vendor.phone == phone).first()
-        if not v:
-            raise HTTPException(status_code=404, detail="User ID not found - Pehle Create Account karo")
-        if v.password and pwd and v.password != pwd:
-            raise HTTPException(status_code=401, detail="Wrong Password")
-        return {"success": True, "vendorId": v.id, "vendor_id": v.id, "userId": v.id, "vendor": {"userId": v.id, "vendorId": v.id, "ownerName": v.owner, "owner": v.owner, "name": v.name, "phone": v.phone, "mobile": v.phone, "city": v.city, "address": v.address, "status": v.status}, "store": {"id": v.store_id or "", "storeId": v.store_id or "", "name": v.name, "address": v.address}, "storeIds": [v.store_id] if v.store_id else [v.id], "status": v.status}
-    finally:
-        db.close()
+        uid = (req.userId or req.user_id or req.vendorId or req.userName or "").strip().upper()
+        phone = clean_phone(req.mobile or req.phone or ""); pwd = (req.password or "").strip(); v = None
+        if uid: v = db.query(Vendor).filter(Vendor.id == uid).first()
+        if not v and phone: v = db.query(Vendor).filter(Vendor.phone == phone).first()
+        if not v: raise HTTPException(status_code=404, detail="User ID not found - Pehle Create Account karo")
+        if v.password and pwd and v.password.strip() != pwd: raise HTTPException(status_code=401, detail="Wrong Password - Jo Password Create Account me dala tha wahi dalo")
+        try: store_ids = json.loads(v.store_ids or "[]")
+        except: store_ids = []
+        if not store_ids and v.store_id: store_ids = [v.store_id]
+        return {"success": True, "vendorId": v.id, "vendor_id": v.id, "userId": v.id, "vendor": {"userId": v.id, "vendorId": v.id, "ownerName": v.owner, "owner": v.owner, "name": v.name, "phone": v.phone, "mobile": v.phone, "city": v.city, "address": v.address, "status": v.status}, "store": {"id": v.store_id or "", "storeId": v.store_id or "", "name": v.name, "address": v.address}, "storeIds": store_ids, "store_ids": store_ids, "status": v.status}
+    finally: db.close()
+
+# ✅ NAYA - Password bhool gaye toh is Link se Reset ho jayega - AKLIM3705 ke liye
+@app.get("/api/vendor/reset-password/{vendor_id}/{new_password}")
+def vendor_reset_password(vendor_id: str, new_password: str):
+    db = SessionLocal()
+    try:
+        v = db.query(Vendor).filter(Vendor.id == vendor_id.strip().upper()).first()
+        if not v: raise HTTPException(status_code=404, detail="Vendor not found")
+        v.password = new_password.strip(); db.commit()
+        return {"success": True, "vendorId": v.id, "message": f"Password Reset ho gaya - Ab {new_password} se Login karo"}
+    finally: db.close()
 
 @app.get("/api/vendor/profile/{vendor_id}")
 def vendor_profile(vendor_id: str):
-    vendor_id = vendor_id.strip()
-    db = SessionLocal()
+    vendor_id = vendor_id.strip(); db = SessionLocal()
     try:
         v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
-        if not v:
-            raise HTTPException(status_code=404, detail="Vendor not found")
-        return {"id": v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "isOnline": v.isOnline, "isActive": v.isActive, "store_id": v.store_id or "", "storeId": v.store_id or ""}
-    finally:
-        db.close()
+        if not v: raise HTTPException(status_code=404, detail="Vendor not found")
+        try: store_ids = json.loads(v.store_ids or "[]")
+        except: store_ids = []
+        return {"id": v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "isOnline": v.isOnline, "isActive": v.isActive, "store_id": v.store_id or "", "storeId": v.store_id or "", "storeIds": store_ids, "lat": v.lat or 0, "lng": v.lng or 0}
+    finally: db.close()
 
 @app.post("/api/vendor/approve/{vendor_id}")
 @app.get("/api/vendor/approve/{vendor_id}")
 def vendor_approve(vendor_id: str):
-    vendor_id = vendor_id.strip()
-    db = SessionLocal()
+    vendor_id = vendor_id.strip(); db = SessionLocal()
     try:
         v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
-        if not v:
-            raise HTTPException(status_code=404, detail="Vendor not found")
-        v.status = "approved"; v.isOnline = True; v.isActive = True
-        db.commit()
+        if not v: raise HTTPException(status_code=404, detail="Vendor not found")
+        v.status = "approved"; v.isOnline = True; v.isActive = True; db.commit()
         return {"success": True, "vendorId": vendor_id, "status": "approved"}
-    finally:
-        db.close()
+    finally: db.close()
 
 @app.get("/api/admin/vendors")
 def admin_all_vendors():
     db = SessionLocal()
     try:
         all_v = db.query(Vendor).order_by(Vendor.created_at.desc()).all()
-        return [{"id": v.id, "name": v.name, "phone": v.phone, "city": v.city, "status": v.status, "categories": v.categories, "created_at": v.created_at.isoformat() if v.created_at else ""} for v in all_v]
-    finally:
-        db.close()
+        return [{"id": v.id, "name": v.name, "phone": v.phone, "city": v.city, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "created_at": v.created_at.isoformat() if v.created_at else ""} for v in all_v]
+    finally: db.close()
 
 @app.get("/api/products")
 def get_products(category: Optional[str]=None, vendor_id: Optional[str]=None, store_id: Optional[str]=None):
     db=SessionLocal()
     try:
         q = db.query(Product).filter(Product.stock>0)
-        if vendor_id:
-            q = q.filter(Product.vendor_id==vendor_id)
-        if store_id:
-            q = q.filter(Product.store_id==store_id)
-        if category and category!="All":
-            q = q.filter(Product.category.ilike(f"%{category}%"))
+        if vendor_id: q = q.filter(Product.vendor_id==vendor_id)
+        if store_id: q = q.filter(Product.store_id==store_id)
+        if category and category!="All": q = q.filter(Product.category.ilike(f"%{category}%"))
         return [product_to_dict(p) for p in q.limit(200).all()]
     finally: db.close()
 
@@ -667,152 +629,120 @@ def get_vendor_products(vendor_id: str):
     db=SessionLocal()
     try:
         vendor_id = vendor_id.strip()
-        if vendor_id == OLD_VENDOR:
-            vendor_id = MAIN_VENDOR
+        if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
         p = db.query(Product).filter(Product.vendor_id==vendor_id).limit(200).all()
-        if not p and vendor_id == MAIN_VENDOR:
-            p = db.query(Product).filter(Product.vendor_id==OLD_VENDOR).limit(200).all()
+        if not p and vendor_id == MAIN_VENDOR: p = db.query(Product).filter(Product.vendor_id==OLD_VENDOR).limit(200).all()
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
+def order_to_dict(o):
+    try:
+        items_list = json.loads(o.items) if o.items else []
+        if isinstance(items_list, dict): items_list = [items_list]
+        if not isinstance(items_list, list): items_list = []
+    except: items_list = []
+    items_list = [fix_item_image(it, None) for it in items_list]
+    return {"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "house_no": o.house_no or "", "street": o.street or "", "landmark": o.landmark or "", "house_color": o.house_color or "", "town": o.town or "", "pincode": o.pincode or "", "customer_lat": o.customer_lat or 0, "customer_lng": o.customer_lng or 0, "store_lat": o.store_lat or 0, "store_lng": o.store_lng or 0, "customer_phone": o.customer_phone, "phone": o.phone, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": o.created_at.isoformat() if o.created_at else "", "vendor_id": o.vendor_id, "store_id": o.store_id or "", "storeId": o.store_id or "", "rider_id": o.rider_id or "", "earning": o.earning or 0}
+
 @app.get("/api/vendor/orders/{vendor_id}")
-def get_vendor_orders(vendor_id: str):
+def get_vendor_orders(vendor_id: str, store_id: Optional[str]=None):
     vendor_id = vendor_id.strip()
-    if vendor_id == OLD_VENDOR:
-        vendor_id = MAIN_VENDOR
+    if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
     db = SessionLocal()
     try:
-        orders = db.query(Order).filter(Order.vendor_id == vendor_id).order_by(Order.created_at.desc()).limit(50).all()
-        if not orders and vendor_id == MAIN_VENDOR:
-            orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
-        result = []
-        for o in orders:
-            try:
-                items_list = json.loads(o.items) if o.items else []
-                if isinstance(items_list, dict): items_list = [items_list]
-                if not isinstance(items_list, list): items_list = []
-            except:
-                items_list = []
-            items_list = [fix_item_image(it, None) for it in items_list]
-            result.append({"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "customer_phone": o.customer_phone, "phone": o.phone, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": o.created_at.isoformat() if o.created_at else "", "vendor_id": o.vendor_id})
-        return result
-    finally:
-        db.close()
+        q = db.query(Order).filter(Order.vendor_id == vendor_id)
+        if store_id: q = q.filter(Order.store_id == store_id)
+        orders = q.order_by(Order.created_at.desc()).limit(50).all()
+        if not orders and vendor_id == MAIN_VENDOR and not store_id: orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
+        return [order_to_dict(o) for o in orders]
+    finally: db.close()
 
 @app.get("/api/vendor/stats/{vendor_id}")
-def vendor_stats(vendor_id: str):
+def vendor_stats(vendor_id: str, store_id: Optional[str]=None):
     vendor_id = vendor_id.strip()
-    if vendor_id == OLD_VENDOR:
-        vendor_id = MAIN_VENDOR
+    if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
     db = SessionLocal()
     try:
-        total_orders = db.query(func.count(Order.id)).filter(Order.vendor_id == vendor_id).scalar() or 0
-        if total_orders == 0 and vendor_id == MAIN_VENDOR:
-            vendor_id_for_stats = OLD_VENDOR
-            total_orders = db.query(func.count(Order.id)).filter(Order.vendor_id == OLD_VENDOR).scalar() or 0
-        else:
-            vendor_id_for_stats = vendor_id
-        pc = db.query(func.count(Product.id)).filter(Product.vendor_id == vendor_id_for_stats).scalar() or 0
-        new_orders = db.query(func.count(Order.id)).filter(Order.vendor_id == vendor_id_for_stats, Order.status == "New").scalar() or 0
-        total_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id_for_stats).scalar() or 0
-        delivered_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id_for_stats, Order.status == "Delivered").scalar() or 0
+        q = db.query(Order).filter(Order.vendor_id == vendor_id)
+        if store_id: q = q.filter(Order.store_id == store_id)
+        total_orders = q.count()
+        pc_q = db.query(Product).filter(Product.vendor_id == vendor_id)
+        if store_id: pc_q = pc_q.filter(Product.store_id == store_id)
+        pc = pc_q.count()
+        new_orders = q.filter(Order.status == "New").count()
+        total_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id).scalar() or 0
+        delivered_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.status == "Delivered").scalar() or 0
         today_start = datetime.combine(date.today(), datetime.min.time())
-        today_orders = db.query(func.count(Order.id)).filter(Order.vendor_id == vendor_id_for_stats, Order.created_at >= today_start).scalar() or 0
-        today_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id_for_stats, Order.created_at >= today_start).scalar() or 0
+        today_orders = q.filter(Order.created_at >= today_start).count()
+        today_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.created_at >= today_start).scalar() or 0
         return {"product_count": int(pc), "total_orders": int(total_orders), "new_orders": int(new_orders), "pending_orders": int(new_orders), "today_income": float(today_income), "today_orders": int(today_orders), "total_income": float(total_income), "earnings": float(delivered_income), "vendor_id": vendor_id, "rating": 4.8}
-    finally:
-        db.close()
+    finally: db.close()
 
 @app.post("/api/vendor/orders/{order_id}/accept")
 def vendor_accept_order(order_id: str):
-    order_id = order_id.strip()
-    db = SessionLocal()
+    order_id = order_id.strip(); db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
-        pickup_otp = str(random.randint(1000,9999))
-        o.status = "Accepted_by_Vendor"
-        o.pickup_otp = pickup_otp
-        db.commit()
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
+        if o.status == "Accepted_by_Vendor" and o.pickup_otp: return {"success": True, "order_id": order_id, "status": "Accepted_by_Vendor", "pickup_otp": o.pickup_otp}
+        pickup_otp = str(random.randint(1000,9999)); o.status = "Accepted_by_Vendor"; o.pickup_otp = pickup_otp; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Vendor", "pickup_otp": pickup_otp, "message": f"Rider ko bhej diya - Pickup OTP {pickup_otp}"}
-    except Exception as e:
-        db.rollback()
-        print(f"❌ Accept error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        db.close()
+    except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
+    finally: db.close()
 
-@app.get("/api/rider/pickup-otp/{order_id}")
-def get_pickup_otp_for_rider(order_id: str):
+@app.post("/api/vendor/orders/{order_id}/status")
+def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
-        if o.status in ["New"]:
-            return {"success": False, "message": "Vendor ne abhi Accept nahi kiya"}
-        return {"success": True, "order_id": order_id, "pickup_otp": o.pickup_otp, "message": f"Vendor ne Accept kiya - Pickup OTP {o.pickup_otp}"}
-    finally:
-        db.close()
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
+        ns = data.get("status") or data.get("new_status") or ""
+        if ns in ["Preparing","OutForDelivery","Delivered","Accepted","Accepted_by_Vendor"]:
+            o.status = ns; db.commit(); return {"success": True, "order_id": order_id, "status": ns}
+        raise HTTPException(status_code=400, detail="Invalid status")
+    finally: db.close()
 
 @app.post("/api/vendor/orders/{order_id}/reject")
 def vendor_reject_order(order_id: str):
-    order_id = order_id.strip()
-    db = SessionLocal()
+    order_id = order_id.strip(); db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
-        o.status = "Rejected_by_Vendor"; db.commit()
-        return {"success": True}
-    finally:
-        db.close()
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
+        o.status = "Rejected_by_Vendor"; db.commit(); return {"success": True}
+    finally: db.close()
 
 @app.post("/api/vendor/orders/{order_id}/call")
 def vendor_masked_call(order_id: str):
-    order_id = order_id.strip()
-    db = SessionLocal()
+    order_id = order_id.strip(); db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
         real_phone = o.customer_phone or o.phone or ""
         return {"success": True, "order_id": order_id, "maskedNumber": real_phone, "proxyNumber": real_phone, "message": "Call connecting..."}
-    finally:
-        db.close()
+    finally: db.close()
 
 @app.get("/api/rider/orders")
-def get_rider_available_orders():
+def get_rider_available_orders(store_id: Optional[str]=None):
     db = SessionLocal()
     try:
-        orders = db.query(Order).filter(Order.status.in_(["New","Accepted_by_Vendor","Assigned","Picked Up","Picked_by_Rider","Accepted_by_Rider"])).order_by(Order.created_at.desc()).limit(50).all()
-        result = []
-        for o in orders:
-            try:
-                items_list = json.loads(o.items) if o.items else []
-                if isinstance(items_list, dict): items_list = [items_list]
-                if not isinstance(items_list, list): items_list = []
-            except:
-                items_list = []
-            items_list = [fix_item_image(it, None) for it in items_list]
-            result.append({"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "customer_phone": o.customer_phone, "phone": o.phone, "vendor_id": o.vendor_id, "rider_id": o.rider_id, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": o.created_at.isoformat() if o.created_at else ""})
-        return result
-    finally:
-        db.close()
+        q = db.query(Order).filter(Order.status.in_(["New","Accepted_by_Vendor","Assigned","Picked Up","Picked_by_Rider","Accepted_by_Rider"]))
+        if store_id: q = q.filter(Order.store_id == store_id)
+        orders = q.order_by(Order.created_at.desc()).limit(50).all()
+        return [order_to_dict(o) for o in orders]
+    finally: db.close()
 
 @app.post("/api/rider/orders/{order_id}/accept")
 def rider_accept_order(order_id: str, data: dict):
     db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
-        o.status = "Accepted_by_Rider"; o.rider_id = data.get("rider_id", "RIDER-01")
-        db.commit()
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
+        if o.status == "New": raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pehle Vendor Accept karega")
+        if o.status not in ["Accepted_by_Vendor","Assigned"]: raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
+        if o.rider_id and o.rider_id != data.get("rider_id"): raise HTTPException(status_code=400, detail="Ye Order dusre Rider ne le liya hai")
+        o.status = "Accepted_by_Rider"; o.rider_id = data.get("rider_id", "RIDER-01"); db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Rider", "pickup_otp": o.pickup_otp}
-    finally:
-        db.close()
+    finally: db.close()
 
 @app.post("/api/rider/orders/{order_id}/deliver")
 def rider_deliver_order(order_id: str, data: dict):
@@ -820,17 +750,13 @@ def rider_deliver_order(order_id: str, data: dict):
     try:
         o=db.query(Order).filter(Order.id==order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
-        entered = str(data.get("delivery_otp") or data.get("otp") or "").strip()
-        real = str(o.delivery_otp or o.otp or "").strip()
+        entered = str(data.get("delivery_otp") or data.get("otp") or "").strip(); real = str(o.delivery_otp or o.otp or "").strip()
         if entered != real: raise HTTPException(status_code=400, detail="Wrong Delivery OTP - Customer se sahi OTP lo")
         o.status="Delivered"
         if o.rider_id:
             r=db.query(Rider).filter(Rider.id==o.rider_id).first()
-            if r:
-                r.earning = (r.earning or 0) + (o.earning or 45)
-                r.total_deliveries = (r.total_deliveries or 0) + 1
-        db.commit()
-        return {"success":True}
+            if r: r.earning = (r.earning or 0) + (o.earning or 0); r.total_deliveries = (r.total_deliveries or 0) + 1
+        db.commit(); return {"success":True}
     finally: db.close()
 
 @app.get("/api/riders")
@@ -838,7 +764,7 @@ def get_all_riders_alias():
     db=SessionLocal()
     try:
         rs=db.query(Rider).all()
-        return [{"id": r.id, "name": r.name, "phone": r.phone, "is_verified": r.is_verified, "bike_number": r.bike_number, "earning": r.earning} for r in rs]
+        return [{"id": r.id, "name": r.name, "phone": r.phone, "is_verified": r.is_verified, "bike_number": r.bike_number, "earning": r.earning, "photo_url": r.photo_url or "", "current_lat": r.current_lat or 0, "current_lng": r.current_lng or 0} for r in rs]
     finally: db.close()
 
 @app.get("/api/rider/all")
@@ -885,10 +811,56 @@ def rider_reject(rider_id: str):
         if not r: raise HTTPException(status_code=404, detail="Rider not found")
         r.is_verified=False; db.commit(); return {"success":True, "rejected":True}
     finally: db.close()
+
 @app.get("/api/settings")
-def get_settings_api(): return {"isUserAppLive": True, "isVendorAppLive": True, "isRiderAppLive": True}
+def get_settings_api():
+    db = SessionLocal()
+    try:
+        rows = db.query(Setting).all(); d = {r.key: (r.value == "true") for r in rows}
+        return {"isUserAppLive": d.get("isUserAppLive", True), "isVendorAppLive": d.get("isVendorAppLive", True), "isRiderAppLive": d.get("isRiderAppLive", True), "isMainWebsiteLive": d.get("isMainWebsiteLive", True), "isAppLive": d.get("isAppLive", True)}
+    finally: db.close()
 @app.post("/api/settings")
-def update_settings_api(data: dict): return {"success":True}
+def update_settings_api(data: dict):
+    db = SessionLocal()
+    try:
+        for k, v in data.items():
+            val = "true" if v in [True, "true", 1, "1"] else "false"
+            row = db.query(Setting).filter(Setting.key == k).first()
+            if row: row.value = val
+            else: db.add(Setting(key=k, value=val))
+        db.commit(); return {"success": True}
+    finally: db.close()
+
+@app.get("/api/admin/orders")
+def admin_orders():
+    db = SessionLocal()
+    try:
+        orders = db.query(Order).order_by(Order.created_at.desc()).limit(100).all()
+        return [order_to_dict(o) for o in orders]
+    finally: db.close()
+@app.get("/api/admin/payouts")
+def admin_payouts():
+    db = SessionLocal()
+    try:
+        ps = db.query(Payout).order_by(Payout.created_at.desc()).limit(100).all()
+        return [{"id": p.id, "rider_id": p.rider_id, "amount": p.amount, "method": p.method, "upi_id": p.upi_id, "bank_account": p.bank_account, "status": p.status} for p in ps]
+    finally: db.close()
+@app.post("/api/admin/payouts/{payout_id}/approve")
+def admin_payout_approve(payout_id: str):
+    db = SessionLocal()
+    try:
+        p = db.query(Payout).filter(Payout.id == payout_id).first()
+        if not p: raise HTTPException(status_code=404, detail="Payout not found")
+        p.status = "Paid"
+        r = db.query(Rider).filter(Rider.id == p.rider_id).first()
+        if r: r.earning = max(0, (r.earning or 0) - (p.amount or 0))
+        db.commit(); return {"success": True, "payout_id": payout_id, "status": "Paid"}
+    finally: db.close()
+@app.get("/api/admin/complaints")
+def admin_complaints(): return []
+@app.post("/api/admin/complaints/resolve/{cid}")
+def admin_complaint_resolve(cid: str): return {"success": True, "id": cid}
+
 @app.get("/api/rider/payouts/{rider_id}")
 def get_payouts(rider_id: str):
     db=SessionLocal()
@@ -907,27 +879,23 @@ def request_payout(data: dict):
 
 @app.post("/api/rider/register")
 async def register_rider(rider_id: str = Form(...), name: str = Form(...), phone: str = Form(...), bike_number: str = Form(...), photo: UploadFile = File(None), rc: UploadFile = File(None), license: UploadFile = File(None), aadhaar: UploadFile = File(None)):
-    def save_file(f, prefix):
-        if not f or not f.filename: return ""
-        fname = f"{prefix}_{rider_id}_{f.filename}"
-        path = os.path.join(UPLOAD_RIDERS, fname)
-        with open(path, "wb") as buffer: shutil.copyfileobj(f.file, buffer)
-        return f"/uploads/riders/{fname}"
     db = SessionLocal()
     try:
         clean = clean_phone(phone)
         rider = db.query(Rider).filter(Rider.id == rider_id).first()
         if not rider:
-            rider = Rider(id=rider_id, name=name, phone=clean, vehicle=bike_number, bike_number=bike_number, earning=0, is_verified=False)
-            db.add(rider)
-        else:
-            rider.name = name; rider.phone = clean; rider.vehicle = bike_number; rider.bike_number = bike_number
-        if photo and photo.filename: rider.photo_url = save_file(photo, "photo")
-        if rc and rc.filename: rider.rc_url = save_file(rc, "rc")
-        if license and license.filename: rider.license_url = save_file(license, "license")
-        if aadhaar and aadhaar.filename: rider.aadhaar_url = save_file(aadhaar, "aadhaar")
+            rider = Rider(id=rider_id, name=name, phone=clean, vehicle=bike_number, bike_number=bike_number, earning=0, is_verified=False); db.add(rider)
+        else: rider.name = name; rider.phone = clean; rider.vehicle = bike_number; rider.bike_number = bike_number
+        def up(f, prefix):
+            if not f or not f.filename: return ""
+            fname = f"{prefix}_{rider_id}_{uuid.uuid4().hex[:6]}_{os.path.basename(f.filename).replace(' ','_')}"
+            return upload_to_firebase(f.file, fname, folder="bazarhaat_riders")
+        if photo and photo.filename: rider.photo_url = up(photo, "photo")
+        if rc and rc.filename: rider.rc_url = up(rc, "rc")
+        if license and license.filename: rider.license_url = up(license, "license")
+        if aadhaar and aadhaar.filename: rider.aadhaar_url = up(aadhaar, "aadhaar")
         db.commit(); db.refresh(rider)
-        return {"status": "success", "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone, "bike_number": rider.bike_number, "is_verified": rider.is_verified}}
+        return {"status": "success", "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "photo_url": rider.photo_url}}
     finally: db.close()
 
 @app.post("/api/vendor/products")
@@ -936,64 +904,39 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
     db = SessionLocal()
     try:
         vendor_id = str(vendor_id or MAIN_VENDOR).strip()
-        if vendor_id == OLD_VENDOR:
-            vendor_id = MAIN_VENDOR
+        if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
         final_store_id = str(store_id or storeId or "").strip()
         if not final_store_id:
             v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
-            if v and v.store_id:
-                final_store_id = v.store_id
-        final_name = str(name or Product_Name or "Product").strip()
-        final_category = str(category or "General").strip()
-        final_offer = str(offer_text or "").strip()
-        final_desc = str(description or "").strip()
-        if not final_desc:
-            final_desc = f"Fresh {final_name} - Premium Quality from BazarHaat"
+            if v and v.store_id: final_store_id = v.store_id
+        final_name = str(name or Product_Name or "Product").strip(); final_category = str(category or "General").strip(); final_offer = str(offer_text or "").strip(); final_desc = str(description or "").strip()
+        if not final_desc: final_desc = f"Fresh {final_name} - Premium Quality from BazarHaat"
         final_price = price
-        if final_price is None:
-            final_price = sell_price
-        if final_price is None:
-            final_price = 0
-        final_price = float(final_price)
-        final_discount = discount or discount_percent or 0
-        final_discount = float(final_discount)
-        upload_file = image or image_file or file
-        image_url = ""
+        if final_price is None: final_price = sell_price
+        if final_price is None: final_price = 0
+        final_price = float(final_price); final_discount = float(discount or discount_percent or 0)
+        upload_file = image or image_file or file; image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
             try:
                 safe_name = os.path.basename(upload_file.filename).replace(" ", "_")
                 filename = f"{uuid.uuid4().hex[:8]}_{safe_name}"
-                image_url = upload_to_firebase(upload_file.file, filename)
+                image_url = upload_to_firebase(upload_file.file, filename, folder="bazarhaat_products")
                 print(f"✅ Firebase Upload: {image_url}")
             except Exception as e:
-                print(f"❌ Firebase error: {e}")
-                raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)} - Firebase Rules check karo")
-        else:
-            print(f"⚠️ No photo file for {final_name} - Using DEFAULT_IMG")
-            image_url = DEFAULT_IMG
-        if not final_offer and final_discount:
-            final_offer = f"{int(final_discount)}% OFF"
+                print(f"❌ Firebase error: {e}"); raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)} - Firebase Rules check karo")
+        else: image_url = DEFAULT_IMG
+        if not final_offer and final_discount: final_offer = f"{int(final_discount)}% OFF"
         new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
-        db.add(new_product)
-        db.commit()
-        db.refresh(new_product)
+        db.add(new_product); db.commit(); db.refresh(new_product)
         print(f"✅ PRODUCT ADDED: {final_name} - ₹{final_price} - {vendor_id} - Store:{final_store_id}")
         return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": image_url, "store_id": final_store_id, "vendor_id": vendor_id}
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        db.rollback()
-        import traceback
-        traceback.print_exc()
-        print(f"❌ Add product error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        db.close()
+    except HTTPException as he: raise he
+    except Exception as e: db.rollback(); import traceback; traceback.print_exc(); print(f"❌ Add product error: {e}"); raise HTTPException(status_code=500, detail=str(e))
+    finally: db.close()
 
 @app.post("/api/rider/notify/{order_id}")
 def rider_notify(order_id: str, data: dict = {}):
-    print(f"🔔 Rider Notify for {order_id} - {data}")
-    return {"success": True, "order_id": order_id, "message": "Riders notified"}
+    print(f"🔔 Rider Notify for {order_id} - {data}"); return {"success": True, "order_id": order_id, "message": "Riders notified"}
 
 @app.post("/api/rider/verify-pickup")
 def verify_pickup(data: dict):
@@ -1002,117 +945,82 @@ def verify_pickup(data: dict):
         order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
         entered = str(data.get("pickup_otp") or data.get("otp") or data.get("store_qr") or data.get("qr") or data.get("code") or "").strip()
         rider_id = str(data.get("rider_id") or "")
-        if not order_id or not entered:
-            raise HTTPException(status_code=400, detail="order_id and pickup_otp required")
+        if not order_id or not entered: raise HTTPException(status_code=400, detail="order_id and pickup_otp required")
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            raise HTTPException(status_code=404, detail="Order not found")
+        if not o: raise HTTPException(status_code=404, detail="Order not found")
         real = str(o.pickup_otp or "").strip()
-        if not real:
-            raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana")
-        if entered != real:
-            raise HTTPException(status_code=400, detail="Wrong Pickup OTP - Vendor se sahi OTP lo")
+        if not real: raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana")
+        if entered != real: raise HTTPException(status_code=400, detail="Wrong Pickup OTP - Vendor se sahi OTP lo")
         o.status = "Picked_by_Rider"
         if rider_id: o.rider_id = rider_id
-        db.commit()
-        return {"success": True, "order_id": order_id, "status": "Picked_by_Rider"}
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        db.rollback()
-        print(f"❌ Verify error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        db.close()
+        db.commit(); return {"success": True, "order_id": order_id, "status": "Picked_by_Rider"}
+    except HTTPException as he: raise he
+    except Exception as e: db.rollback(); print(f"❌ Verify error: {e}"); raise HTTPException(status_code=500, detail=str(e))
+    finally: db.close()
 
 @app.post("/api/rider/orders/{order_id}/verify-qr")
 def verify_qr_alias(order_id: str, data: dict):
-    data["order_id"] = order_id
-    return verify_pickup(data)
+    data["order_id"] = order_id; return verify_pickup(data)
 
 @app.get("/api/admin/fix-order/{order_id}/{new_otp}")
 def fix_old_order(order_id: str, new_otp: str):
     db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o:
-            return {"success": False, "message": "Order not found"}
-        o.delivery_otp = new_otp
-        o.otp = new_otp
-        o.pickup_otp = new_otp
-        db.commit()
+        if not o: return {"success": False, "message": "Order not found"}
+        o.delivery_otp = new_otp; o.otp = new_otp; o.pickup_otp = new_otp; db.commit()
         return {"success": True, "order_id": order_id, "delivery_otp": new_otp, "message": "Ab is OTP se verify ho jayega"}
-    finally:
-        db.close()
+    finally: db.close()
 
 @app.get("/api/admin/fix-all-orders")
 def fix_all_orders():
     db = SessionLocal()
     try:
-        orders = db.query(Order).limit(200).all()
-        fixed = 0
+        orders = db.query(Order).limit(200).all(); fixed = 0
         for o in orders:
             try:
                 items = json.loads(o.items) if o.items else []
                 if isinstance(items, dict): items = [items]
                 if not isinstance(items, list): continue
-                new_items = [fix_item_image(it, None) for it in items]
-                o.items = json.dumps(new_items)
-                fixed += 1
+                new_items = [fix_item_image(it, None) for it in items]; o.items = json.dumps(new_items); fixed += 1
             except: pass
-        db.commit()
-        return {"success": True, "fixed": fixed, "message": f"{fixed} orders ki photo fix ho gayi"}
-    finally:
-        db.close()
+        db.commit(); return {"success": True, "fixed": fixed, "message": f"{fixed} orders ki photo fix ho gayi"}
+    finally: db.close()
 
 @app.get("/api/admin/migrate-vendor/{old_id}/{new_id}")
 def migrate_vendor(old_id: str, new_id: str):
     db = SessionLocal()
     try:
         orders = db.query(Order).filter(Order.vendor_id == old_id).all()
-        for o in orders:
-            o.vendor_id = new_id
+        for o in orders: o.vendor_id = new_id
         prods = db.query(Product).filter(Product.vendor_id == old_id).all()
         for p in prods:
             p.vendor_id = new_id
             if not p.store_id:
                 v = db.query(Vendor).filter(Vendor.id == new_id).first()
-                if v and v.store_id:
-                    p.store_id = v.store_id
-        old_v = db.query(Vendor).filter(Vendor.id == old_id).first()
-        new_v = db.query(Vendor).filter(Vendor.id == new_id).first()
+                if v and v.store_id: p.store_id = v.store_id
+        old_v = db.query(Vendor).filter(Vendor.id == old_id).first(); new_v = db.query(Vendor).filter(Vendor.id == new_id).first()
         if old_v and not new_v:
             new_vendor = Vendor(id=new_id, name=old_v.name, owner=old_v.owner, phone=old_v.phone, address=old_v.address, city=old_v.city, categories=old_v.categories, status="approved", isOnline=True, isActive=True, orders=old_v.orders or 0, password=old_v.password, store_id=old_v.store_id)
             db.add(new_vendor)
-        elif new_v:
-            new_v.status = "approved"; new_v.isOnline = True; new_v.isActive = True
-        db.commit()
-        return {"success": True, "message": f"Ho gaya! {len(orders)} Orders + {len(prods)} Products transfer ho gaye", "orders": len(orders), "products": len(prods), "old_id": old_id, "new_id": new_id}
-    except Exception as e:
-        db.rollback()
-        return {"success": False, "error": str(e)}
-    finally:
-        db.close()
+        elif new_v: new_v.status = "approved"; new_v.isOnline = True; new_v.isActive = True
+        db.commit(); return {"success": True, "message": f"Ho gaya! {len(orders)} Orders + {len(prods)} Products transfer ho gaye", "orders": len(orders), "products": len(prods), "old_id": old_id, "new_id": new_id}
+    except Exception as e: db.rollback(); return {"success": False, "error": str(e)}
+    finally: db.close()
 
 @app.get("/api/admin/migrate-to-anamu")
-def migrate_to_anamu():
-    return migrate_vendor(OLD_VENDOR, MAIN_VENDOR)
+def migrate_to_anamu(): return migrate_vendor(OLD_VENDOR, MAIN_VENDOR)
 
 @app.get("/api/admin/remove-sabzi-image")
 def remove_sabzi_image():
     db = SessionLocal()
     try:
-        all_p = db.query(Product).all()
-        fixed = 0
+        all_p = db.query(Product).all(); fixed = 0
         for p in all_p:
             img = (p.image or "")
-            if "1542838132" in img:
-                p.image = ""
-                fixed += 1
-        db.commit()
-        return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product se Sabzi wali photo hat gayi", "fixed": fixed}
-    finally:
-        db.close()
+            if "1542838132" in img: p.image = ""; fixed += 1
+        db.commit(); return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product se Sabzi wali photo hat gayi", "fixed": fixed}
+    finally: db.close()
 
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__=="__main__":

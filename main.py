@@ -1,7 +1,5 @@
 import os, json, random, time, uuid, shutil
 from urllib.parse import quote_plus, quote
-from datetime import datetime, date, timezone, timedelta
-IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist():
     return datetime.now(IST)
 from typing import Optional, List
@@ -14,7 +12,9 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 import uvicorn
 import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials, storage
-
+from fastapi import FastAPI
+from datetime import datetime, timezone, timedelta
+IST = timezone(timedelta(hours=5, minutes=30))
 if not firebase_admin._apps:
     try:
         cred_json = os.getenv("FIREBASE_CREDENTIALS")
@@ -170,7 +170,8 @@ class Order(Base):
     rider_id = Column(String, nullable=True, index=True)
     items = Column(Text, default="[]"); payment_method = Column(String, default="COD"); total_items = Column(Integer, default=1)
     created_at = Column(DateTime, default=now_ist)
-
+    eta = Column(String, default="")
+    packed_at = Column(String, default="")
 class Payout(Base):
     __tablename__ = "payouts"
     id = Column(String, primary_key=True); rider_id = Column(String); amount = Column(Float); method = Column(String)
@@ -254,6 +255,8 @@ try:
             "ALTER TABLE orders ADD COLUMN customer_lng FLOAT DEFAULT 0",
             "ALTER TABLE orders ADD COLUMN store_lat FLOAT DEFAULT 0",
             "ALTER TABLE orders ADD COLUMN store_lng FLOAT DEFAULT 0",
+            "ALTER TABLE orders ADD COLUMN eta VARCHAR DEFAULT ''",
+            "ALTER TABLE orders ADD COLUMN packed_at VARCHAR DEFAULT ''",
         ]
         for s in stmts:
             pg = s.replace("ADD COLUMN", "ADD COLUMN IF NOT EXISTS") if "sqlite" not in DATABASE_URL else s
@@ -329,7 +332,16 @@ def app_status():
         rows = db.query(Setting).all(); d = {r.key: (r.value == "true") for r in rows}
         return {"isUserAppLive": d.get("isUserAppLive", True), "isVendorAppLive": d.get("isVendorAppLive", True), "isRiderAppLive": d.get("isRiderAppLive", True), "status": "OK", "main_vendor": MAIN_VENDOR}
     finally: db.close()
-
+@app.post("/api/orders/{order_id}/packaging-complete")
+def packaging_complete(order_id: str):
+    db = SessionLocal()
+    try:
+        o = db.query(Order).filter(Order.id == order_id).first()
+        o.status = "ReadyForPickup"  # Packing Complete
+        o.packed_at = datetime.now(IST).strftime("%I:%M %p")
+        db.commit()
+        return {"success": True, "status": "ReadyForPickup"}
+    finally: db.close()
 @app.get("/api/status")
 def status_api(): return {"status": "OK", "message": "BazarHaat Backend Live"}
 
@@ -469,13 +481,18 @@ def place_order_generic(req: dict):
         for it in fixed_items:
             if not it.get("vendor_id"): it["vendor_id"] = vendor_id
         earning = round(float(total) * 0.10, 2)
-        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.get("house_no") or "", street=req.get("street") or "", landmark=req.get("landmark") or "", town=req.get("town") or "Hatidhura", pincode=req.get("pincode") or "783332", customer_lat=float(req.get("customer_lat") or req.get("lat") or 0), customer_lng=float(req.get("customer_lng") or req.get("lng") or 0), status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items))
+
+        # ===== YAHAN TIME ADD KIYA HAI =====
+        now_ist = datetime.now(IST)
+        created_at_str = now_ist.strftime("%d %b, %I:%M %p") # 03 Dec, 10:32 AM
+        eta_str = (now_ist + timedelta(minutes=30)).strftime("%I:%M %p") # 11:02 AM
+
+        new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.get("house_no") or "", street=req.get("street") or "", landmark=req.get("landmark") or "", town=req.get("town") or "Hatidhura", pincode=req.get("pincode") or "783332", customer_lat=float(req.get("customer_lat") or req.get("lat") or 0), customer_lng=float(req.get("customer_lng") or req.get("lng") or 0), status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items), created_at=created_at_str, eta=eta_str)
         db.add(new_order); db.commit()
-        return {"success": True, "id": order_id, "order_id": order_id, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id, "store_id": store_id}
+        return {"success": True, "id": order_id, "order_id": order_id, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id, "store_id": store_id, "created_at": created_at_str, "eta": eta_str}
     except Exception as e:
         db.rollback(); print(f"❌ /api/orders Error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.get("/api/rider/location/{order_id}")
 def get_rider_location(order_id: str):
     db = SessionLocal()
@@ -673,6 +690,8 @@ def get_vendor_orders(vendor_id: str, store_id: Optional[str]=None):
         if not orders and vendor_id == MAIN_VENDOR and not store_id: orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
     finally: db.close()
+
+
 
 @app.get("/api/vendor/stats/{vendor_id}")
 def vendor_stats(vendor_id: str, store_id: Optional[str]=None):

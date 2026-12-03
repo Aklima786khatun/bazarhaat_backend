@@ -1,6 +1,9 @@
 import os, json, random, time, uuid, shutil
 from urllib.parse import quote_plus, quote
-from datetime import datetime, date
+from datetime import datetime, date, timezone, timedelta
+IST = timezone(timedelta(hours=5, minutes=30))
+def now_ist():
+    return datetime.now(IST)
 from typing import Optional, List
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
@@ -131,7 +134,7 @@ class Vendor(Base):
     store_id = Column(String, default="")
     store_ids = Column(Text, default="[]")
     lat = Column(Float, default=0); lng = Column(Float, default=0)
-    created_at = Column(DateTime, default=datetime.now)
+    created_at = Column(DateTime, default=now_ist)
 
 class Product(Base):
     __tablename__ = "products"
@@ -166,19 +169,19 @@ class Order(Base):
     vendor_id = Column(String, index=True); store_id = Column(String, default="", index=True)
     rider_id = Column(String, nullable=True, index=True)
     items = Column(Text, default="[]"); payment_method = Column(String, default="COD"); total_items = Column(Integer, default=1)
-    created_at = Column(DateTime, default=datetime.now)
+    created_at = Column(DateTime, default=now_ist)
 
 class Payout(Base):
     __tablename__ = "payouts"
     id = Column(String, primary_key=True); rider_id = Column(String); amount = Column(Float); method = Column(String)
     upi_id = Column(String, nullable=True); bank_account = Column(String, nullable=True); ifsc = Column(String, nullable=True)
-    status = Column(String, default="Processing"); created_at = Column(DateTime, default=datetime.now)
+    status = Column(String, default="Processing"); created_at = Column(DateTime, default=now_ist)
 
 class RiderLocation(Base):
     __tablename__ = "rider_locations"
     id = Column(Integer, primary_key=True, autoincrement=True)
     order_id = Column(String, index=True); rider_id = Column(String, index=True)
-    lat = Column(Float); lng = Column(Float); updated_at = Column(DateTime, default=datetime.now)
+    lat = Column(Float); lng = Column(Float); updated_at = Column(DateTime, default=now_ist)
 
 class Customer(Base):
     __tablename__ = "customers"
@@ -188,7 +191,7 @@ class Customer(Base):
     house_no = Column(String, default=""); street = Column(String, default=""); landmark = Column(String, default=""); house_color = Column(String, default="")
     address = Column(String, nullable=True); town = Column(String, nullable=True, default="Hatidhura"); pincode = Column(String, nullable=True, default="783332")
     lat = Column(Float, default=0); lng = Column(Float, default=0); profile_photo = Column(String, default="")
-    created_at = Column(DateTime, default=datetime.now)
+    created_at = Column(DateTime, default=now_ist)
 
 class Setting(Base):
     __tablename__ = "settings"
@@ -479,7 +482,7 @@ def get_rider_location(order_id: str):
     try:
         loc = db.query(RiderLocation).filter(RiderLocation.order_id == order_id).order_by(RiderLocation.updated_at.desc()).first()
         if not loc: return {"found": False, "order_id": order_id}
-        return {"found": True, "order_id": loc.order_id, "rider_id": loc.rider_id, "lat": loc.lat, "lng": loc.lng, "updated_at": loc.updated_at.isoformat() if loc.updated_at else ""}
+        return {"found": True, "order_id": loc.order_id, "rider_id": loc.rider_id, "lat": loc.lat, "lng": loc.lng, "updated_at": _ist_iso(loc.updated_at)}
     finally: db.close()
 
 @app.post("/api/rider/location/update")
@@ -488,8 +491,8 @@ def update_rider_location(data: dict):
     try:
         rider_id = str(data.get("rider_id") or ""); lat = float(data.get("lat") or 0); lng = float(data.get("lng") or 0); order_id = str(data.get("order_id") or "")
         r = db.query(Rider).filter(Rider.id == rider_id).first()
-        if r: r.current_lat = lat; r.current_lng = lng; r.last_location_at = datetime.now()
-        db.add(RiderLocation(order_id=order_id, rider_id=rider_id, lat=lat, lng=lng, updated_at=datetime.now()))
+        if r: r.current_lat = lat; r.current_lng = lng; r.last_location_at = now_ist()
+        db.add(RiderLocation(order_id=order_id, rider_id=rider_id, lat=lat, lng=lng, updated_at=now_ist()))
         db.commit(); return {"success": True}
     finally: db.close()
 
@@ -610,7 +613,7 @@ def admin_all_vendors():
     db = SessionLocal()
     try:
         all_v = db.query(Vendor).order_by(Vendor.created_at.desc()).all()
-        return [{"id": v.id, "name": v.name, "phone": v.phone, "city": v.city, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "created_at": v.created_at.isoformat() if v.created_at else ""} for v in all_v]
+        return [{"id": v.id, "name": v.name, "phone": v.phone, "city": v.city, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "created_at": _ist_iso(v.created_at)} for v in all_v]
     finally: db.close()
 
 @app.get("/api/products")
@@ -635,6 +638,12 @@ def get_vendor_products(vendor_id: str):
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
+def _ist_iso(dt):
+    if not dt: return ""
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=IST).isoformat()
+    return dt.astimezone(IST).isoformat()
+
 def order_to_dict(o):
     try:
         items_list = json.loads(o.items) if o.items else []
@@ -642,8 +651,7 @@ def order_to_dict(o):
         if not isinstance(items_list, list): items_list = []
     except: items_list = []
     items_list = [fix_item_image(it, None) for it in items_list]
-    return {"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "house_no": o.house_no or "", "street": o.street or "", "landmark": o.landmark or "", "house_color": o.house_color or "", "town": o.town or "", "pincode": o.pincode or "", "customer_lat": o.customer_lat or 0, "customer_lng": o.customer_lng or 0, "store_lat": o.store_lat or 0, "store_lng": o.store_lng or 0, "customer_phone": o.customer_phone, "phone": o.phone, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": o.created_at.isoformat() if o.created_at else "", "vendor_id": o.vendor_id, "store_id": o.store_id or "", "storeId": o.store_id or "", "rider_id": o.rider_id or "", "earning": o.earning or 0}
-
+    return {"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "house_no": o.house_no or "", "street": o.street or "", "landmark": o.landmark or "", "house_color": o.house_color or "", "town": o.town or "", "pincode": o.pincode or "", "customer_lat": o.customer_lat or 0, "customer_lng": o.customer_lng or 0, "store_lat": o.store_lat or 0, "store_lng": o.store_lng or 0, "customer_phone": o.customer_phone, "phone": o.phone, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": _ist_iso(o.created_at), "vendor_id": o.vendor_id, "store_id": o.store_id or "", "storeId": o.store_id or "", "rider_id": o.rider_id or "", "earning": o.earning or 0}
 @app.get("/api/vendor/orders/{vendor_id}")
 def get_vendor_orders(vendor_id: str, store_id: Optional[str]=None):
     vendor_id = vendor_id.strip()
@@ -672,11 +680,14 @@ def vendor_stats(vendor_id: str, store_id: Optional[str]=None):
         new_orders = q.filter(Order.status == "New").count()
         total_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id).scalar() or 0
         delivered_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.status == "Delivered").scalar() or 0
-        today_start = datetime.combine(date.today(), datetime.min.time())
+        today_start = datetime.combine(datetime.now(IST).date(), datetime.min.time())
         today_orders = q.filter(Order.created_at >= today_start).count()
         today_income = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.created_at >= today_start).scalar() or 0
         return {"product_count": int(pc), "total_orders": int(total_orders), "new_orders": int(new_orders), "pending_orders": int(new_orders), "today_income": float(today_income), "today_orders": int(today_orders), "total_income": float(total_income), "earnings": float(delivered_income), "vendor_id": vendor_id, "rating": 4.8}
     finally: db.close()
+
+
+
 
 @app.post("/api/vendor/orders/{order_id}/accept")
 def vendor_accept_order(order_id: str):
@@ -697,7 +708,7 @@ def vendor_update_status(order_id: str, data: dict):
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
         ns = data.get("status") or data.get("new_status") or ""
-        if ns in ["Preparing","OutForDelivery","Delivered","Accepted","Accepted_by_Vendor"]:
+        if ns in ["Preparing","OutForDelivery","Accepted","Accepted_by_Vendor"]:
             o.status = ns; db.commit(); return {"success": True, "order_id": order_id, "status": ns}
         raise HTTPException(status_code=400, detail="Invalid status")
     finally: db.close()
@@ -718,7 +729,8 @@ def vendor_masked_call(order_id: str):
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
         real_phone = o.customer_phone or o.phone or ""
-        return {"success": True, "order_id": order_id, "maskedNumber": real_phone, "proxyNumber": real_phone, "message": "Call connecting..."}
+        masked = real_phone[:5] + "XXXXX" if len(real_phone) >= 10 else real_phone
+        return {"success": True, "order_id": order_id, "maskedNumber": masked, "proxyNumber": real_phone, "message": "Call connecting..."}
     finally: db.close()
 
 @app.get("/api/rider/orders")
@@ -740,7 +752,9 @@ def rider_accept_order(order_id: str, data: dict):
         if o.status == "New": raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pehle Vendor Accept karega")
         if o.status not in ["Accepted_by_Vendor","Assigned"]: raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
         if o.rider_id and o.rider_id != data.get("rider_id"): raise HTTPException(status_code=400, detail="Ye Order dusre Rider ne le liya hai")
-        o.status = "Accepted_by_Rider"; o.rider_id = data.get("rider_id", "RIDER-01"); db.commit()
+        rider_id = (data.get("rider_id") or "").strip()
+        if not rider_id: raise HTTPException(status_code=400, detail="rider_id chahiye")
+        o.status = "Accepted_by_Rider"; o.rider_id = rider_id; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Rider", "pickup_otp": o.pickup_otp}
     finally: db.close()
 
@@ -873,7 +887,13 @@ def request_payout(data: dict):
     db=SessionLocal()
     try:
         new_id=f"PAYOUT-{uuid.uuid4().hex[:6].upper()}"
-        payout=Payout(id=new_id, rider_id=data.get("rider_id"), amount=data.get("amount"), method=data.get("method"), upi_id=data.get("upi_id"), bank_account=data.get("bank_account"), ifsc=data.get("ifsc"), status="Processing")
+        try:
+            amt = float(data.get("amount") or 0)
+        except:
+            amt = 0
+        if amt <= 0: raise HTTPException(status_code=400, detail="Amount sahi dalo")
+        if not data.get("rider_id"): raise HTTPException(status_code=400, detail="rider_id chahiye")
+        payout=Payout(id=new_id, rider_id=data.get("rider_id"), amount=amt, method=data.get("method"), upi_id=data.get("upi_id"), bank_account=data.get("bank_account"), ifsc=data.get("ifsc"), status="Processing")
         db.add(payout); db.commit(); return {"success":True, "payout_id":new_id}
     finally: db.close()
 

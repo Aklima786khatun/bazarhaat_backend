@@ -996,48 +996,36 @@ def verify_pickup(data: dict):
     db = SessionLocal()
     try:
         order_id = str(data.get("order_id") or data.get("orderId") or data.get("id") or "").strip()
-        entered = str(data.get("pickup_otp") or data.get("pickupOtp") or data.get("pickupOTP") or data.get("otp") or data.get("delivery_otp") or data.get("store_qr") or data.get("qr") or data.get("code") or "").strip()
+        entered = str(data.get("pickup_otp") or data.get("pickupOtp") or data.get("otp") or "").strip()
         rider_id = str(data.get("rider_id") or data.get("riderId") or "").strip()
         if not order_id or not entered:
             return {"success": False, "message": "order_id and pickup_otp required"}
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o:
             return {"success": False, "message": "Order not found"}
-
-        # ✅ FIX 1 - Agar pehle se Pickup ho gaya hai, to dobara mat karo
         if o.status == "Picked_by_Rider":
             return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pehle se Pickup ho gaya hai"}
         if o.status == "Delivered":
             return {"success": False, "message": "Ye Order pehle se Delivered hai"}
 
-        # ✅ FIXED OTP - Vendor + Customer Ek Hi OTP
-        valid_otps = set()
-        for v in [o.pickup_otp, o.delivery_otp, o.otp]:
-            if v and str(v).strip():
-                valid_otps.add(str(v).strip())
-        if not valid_otps:
-            return {"success": False, "message": "Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana. Pehle Vendor se ACCEPT karwao"}
-        if entered not in valid_otps:
+        # PICKUP - Sirf Vendor wala OTP chalega
+        if not o.pickup_otp:
+            return {"success": False, "message": "Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana"}
+        if entered != str(o.pickup_otp).strip():
             return {"success": False, "message": "Wrong Pickup OTP - Vendor se sahi OTP lo"}
 
-        # ✅ FIXED - Ab teeno ko Ek kar do
-        o.pickup_otp = entered
-        o.delivery_otp = entered
-        o.otp = entered
         o.status = "Picked_by_Rider"
         if rider_id:
             o.rider_id = rider_id
         db.commit()
-
-        # ✅ FIX 3 - Pickup ke saath Saaman ki LIST bhi bhej do - Rider ko List chahiye
+        # ✅ List wapas rakh di - Rider ko List chahiye
         try:
             items_list = json.loads(o.items) if o.items else []
         except Exception:
             items_list = []
-        return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pickup Done! Ab wahi OTP Delivery me chalega", "items": items_list, "customer": o.customer, "address": o.address, "amount": o.amount}
+        return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pickup Done!", "items": items_list, "customer": o.customer, "address": o.address, "amount": o.amount}
     except Exception as e:
         db.rollback()
-        print(f"❌ Verify Pickup error: {e}")
         return {"success": False, "message": str(e)}
     finally:
         db.close()
@@ -1047,30 +1035,22 @@ def verify_delivery_otp(data: dict):
     db = SessionLocal()
     try:
         order_id = str(data.get("order_id") or data.get("orderId") or data.get("id") or "").strip()
-        entered = str(data.get("otp") or data.get("delivery_otp") or data.get("deliveryOtp") or data.get("pickup_otp") or data.get("code") or "").strip()
+        entered = str(data.get("otp") or data.get("delivery_otp") or data.get("deliveryOtp") or data.get("code") or "").strip()
         rider_id = str(data.get("rider_id") or data.get("riderId") or "").strip()
         if not order_id or not entered:
             return {"success": False, "message": "order_id and otp required"}
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o:
             return {"success": False, "message": "Order not found"}
-
-        # ✅ FIX 2 - Double Delivery rok do - Paisa 2 baar nahi milega
         if o.status == "Delivered":
-            return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Ye Order pehle se Delivered hai"}
-
-        # ✅ FIX 1 - Bina Pickup ke Delivery nahi hoga
+            return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Pehle se Delivered hai"}
         if o.status != "Picked_by_Rider":
-            return {"success": False, "message": "Pehle Pickup karo! Bina Pickup ke Delivery nahi hoga"}
+            return {"success": False, "message": "Pehle Pickup karo!"}
 
-        # ✅ FIXED OTP - Vendor wala bhi chalega, Customer wala bhi
-        valid_otps = set()
-        for v in [o.pickup_otp, o.delivery_otp, o.otp]:
-            if v and str(v).strip():
-                valid_otps.add(str(v).strip())
-        if not valid_otps:
-            return {"success": False, "message": "Delivery OTP nahi bana - Order dubara banao"}
-        if entered not in valid_otps:
+        # DELIVERY - Sirf Customer wala OTP chalega
+        if not o.delivery_otp:
+            return {"success": False, "message": "Delivery OTP nahi bana"}
+        if entered != str(o.delivery_otp).strip():
             return {"success": False, "message": "Wrong Delivery OTP - Customer se sahi OTP lo"}
 
         o.status = "Delivered"
@@ -1087,7 +1067,6 @@ def verify_delivery_otp(data: dict):
         return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Delivered!"}
     except Exception as e:
         db.rollback()
-        print(f"❌ Verify Delivery error: {e}")
         return {"success": False, "message": str(e)}
     finally:
         db.close()

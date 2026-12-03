@@ -750,6 +750,15 @@ def vendor_reject_order(order_id: str):
         o.status = "Rejected_by_Vendor"; db.commit(); return {"success": True}
     finally: db.close()
 
+
+
+
+
+
+
+
+
+
 @app.post("/api/vendor/orders/{order_id}/call")
 def vendor_masked_call(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()
@@ -982,59 +991,106 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
     except Exception as e: db.rollback(); import traceback; traceback.print_exc(); print(f"❌ Add product error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
 
-@app.post("/api/rider/notify/{order_id}")
-def rider_notify(order_id: str, data: dict = {}):
-    print(f"🔔 Rider Notify for {order_id} - {data}"); return {"success": True, "order_id": order_id, "message": "Riders notified"}
-
 @app.post("/api/rider/verify-pickup")
 def verify_pickup(data: dict):
     db = SessionLocal()
     try:
-        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
-        entered = str(data.get("pickup_otp") or data.get("otp") or data.get("store_qr") or data.get("qr") or data.get("code") or "").strip()
-        rider_id = str(data.get("rider_id") or "")
-        if not order_id or not entered: raise HTTPException(status_code=400, detail="order_id and pickup_otp required")
+        order_id = str(data.get("order_id") or data.get("orderId") or data.get("id") or "").strip()
+        entered = str(data.get("pickup_otp") or data.get("pickupOtp") or data.get("pickupOTP") or data.get("otp") or data.get("delivery_otp") or data.get("store_qr") or data.get("qr") or data.get("code") or "").strip()
+        rider_id = str(data.get("rider_id") or data.get("riderId") or "").strip()
+        if not order_id or not entered:
+            return {"success": False, "message": "order_id and pickup_otp required"}
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o: raise HTTPException(status_code=404, detail="Order not found")
-        real = str(o.pickup_otp or "").strip()
-        if not real: raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana")
-        if entered != real: raise HTTPException(status_code=400, detail="Wrong Pickup OTP - Vendor se sahi OTP lo")
+        if not o:
+            return {"success": False, "message": "Order not found"}
+
+        # ✅ FIX 1 - Agar pehle se Pickup ho gaya hai, to dobara mat karo
+        if o.status == "Picked_by_Rider":
+            return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pehle se Pickup ho gaya hai"}
+        if o.status == "Delivered":
+            return {"success": False, "message": "Ye Order pehle se Delivered hai"}
+
+        # ✅ FIXED OTP - Vendor + Customer Ek Hi OTP
+        valid_otps = set()
+        for v in [o.pickup_otp, o.delivery_otp, o.otp]:
+            if v and str(v).strip():
+                valid_otps.add(str(v).strip())
+        if not valid_otps:
+            return {"success": False, "message": "Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana. Pehle Vendor se ACCEPT karwao"}
+        if entered not in valid_otps:
+            return {"success": False, "message": "Wrong Pickup OTP - Vendor se sahi OTP lo"}
+
+        # ✅ FIXED - Ab teeno ko Ek kar do
+        o.pickup_otp = entered
+        o.delivery_otp = entered
+        o.otp = entered
         o.status = "Picked_by_Rider"
-        if rider_id: o.rider_id = rider_id
-        db.commit(); return {"success": True, "order_id": order_id, "status": "Picked_by_Rider"}
-    except HTTPException as he: raise he
-    except Exception as e: db.rollback(); print(f"❌ Verify error: {e}"); raise HTTPException(status_code=500, detail=str(e))
-    finally: db.close()
+        if rider_id:
+            o.rider_id = rider_id
+        db.commit()
 
-@app.post("/api/rider/orders/{order_id}/verify-qr")
-def verify_qr_alias(order_id: str, data: dict):
-    data["order_id"] = order_id; return verify_pickup(data)
+        # ✅ FIX 3 - Pickup ke saath Saaman ki LIST bhi bhej do - Rider ko List chahiye
+        try:
+            items_list = json.loads(o.items) if o.items else []
+        except Exception:
+            items_list = []
+        return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pickup Done! Ab wahi OTP Delivery me chalega", "items": items_list, "customer": o.customer, "address": o.address, "amount": o.amount}
+    except Exception as e:
+        db.rollback()
+        print(f"❌ Verify Pickup error: {e}")
+        return {"success": False, "message": str(e)}
+    finally:
+        db.close()
 
-@app.get("/api/admin/fix-order/{order_id}/{new_otp}")
-def fix_old_order(order_id: str, new_otp: str):
+@app.post("/api/rider/verify-otp")
+def verify_delivery_otp(data: dict):
     db = SessionLocal()
     try:
+        order_id = str(data.get("order_id") or data.get("orderId") or data.get("id") or "").strip()
+        entered = str(data.get("otp") or data.get("delivery_otp") or data.get("deliveryOtp") or data.get("pickup_otp") or data.get("code") or "").strip()
+        rider_id = str(data.get("rider_id") or data.get("riderId") or "").strip()
+        if not order_id or not entered:
+            return {"success": False, "message": "order_id and otp required"}
         o = db.query(Order).filter(Order.id == order_id).first()
-        if not o: return {"success": False, "message": "Order not found"}
-        o.delivery_otp = new_otp; o.otp = new_otp; o.pickup_otp = new_otp; db.commit()
-        return {"success": True, "order_id": order_id, "delivery_otp": new_otp, "message": "Ab is OTP se verify ho jayega"}
-    finally: db.close()
+        if not o:
+            return {"success": False, "message": "Order not found"}
 
-@app.get("/api/admin/fix-all-orders")
-def fix_all_orders():
-    db = SessionLocal()
-    try:
-        orders = db.query(Order).limit(200).all(); fixed = 0
-        for o in orders:
-            try:
-                items = json.loads(o.items) if o.items else []
-                if isinstance(items, dict): items = [items]
-                if not isinstance(items, list): continue
-                new_items = [fix_item_image(it, None) for it in items]; o.items = json.dumps(new_items); fixed += 1
-            except: pass
-        db.commit(); return {"success": True, "fixed": fixed, "message": f"{fixed} orders ki photo fix ho gayi"}
-    finally: db.close()
+        # ✅ FIX 2 - Double Delivery rok do - Paisa 2 baar nahi milega
+        if o.status == "Delivered":
+            return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Ye Order pehle se Delivered hai"}
 
+        # ✅ FIX 1 - Bina Pickup ke Delivery nahi hoga
+        if o.status != "Picked_by_Rider":
+            return {"success": False, "message": "Pehle Pickup karo! Bina Pickup ke Delivery nahi hoga"}
+
+        # ✅ FIXED OTP - Vendor wala bhi chalega, Customer wala bhi
+        valid_otps = set()
+        for v in [o.pickup_otp, o.delivery_otp, o.otp]:
+            if v and str(v).strip():
+                valid_otps.add(str(v).strip())
+        if not valid_otps:
+            return {"success": False, "message": "Delivery OTP nahi bana - Order dubara banao"}
+        if entered not in valid_otps:
+            return {"success": False, "message": "Wrong Delivery OTP - Customer se sahi OTP lo"}
+
+        o.status = "Delivered"
+        if rider_id:
+            o.rider_id = rider_id
+        try:
+            r = db.query(Rider).filter(Rider.id == rider_id).first()
+            if r:
+                r.earning = float(r.earning or 0) + float(o.earning or 0)
+                r.total_deliveries = int(r.total_deliveries or 0) + 1
+        except Exception:
+            pass
+        db.commit()
+        return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Delivered!"}
+    except Exception as e:
+        db.rollback()
+        print(f"❌ Verify Delivery error: {e}")
+        return {"success": False, "message": str(e)}
+    finally:
+        db.close()
 @app.get("/api/admin/migrate-vendor/{old_id}/{new_id}")
 def migrate_vendor(old_id: str, new_id: str):
     db = SessionLocal()

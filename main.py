@@ -620,11 +620,20 @@ def admin_all_vendors():
 def get_products(category: Optional[str]=None, vendor_id: Optional[str]=None, store_id: Optional[str]=None):
     db=SessionLocal()
     try:
+        # 1. Pehle Filter ke saath try karo
         q = db.query(Product).filter(Product.stock>0)
         if vendor_id: q = q.filter(Product.vendor_id==vendor_id)
         if store_id: q = q.filter(Product.store_id==store_id)
         if category and category!="All": q = q.filter(Product.category.ilike(f"%{category}%"))
-        return [product_to_dict(p) for p in q.limit(200).all()]
+        result = [product_to_dict(p) for p in q.limit(200).all()]
+
+        # 2. Agar Filter se kuch nahi mila - To PURANA SAB dikha do
+        if not result:
+            q2 = db.query(Product)
+            if category and category!="All": q2 = q2.filter(Product.category.ilike(f"%{category}%"))
+            result = [product_to_dict(p) for p in q2.limit(200).all()]
+
+        return result
     finally: db.close()
 
 @app.get("/api/vendor/products/{vendor_id}")

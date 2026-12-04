@@ -96,10 +96,18 @@ def clean_phone(p: str) -> str:
     p = str(p).replace("+91","").replace(" ","").replace("-","").strip()
     return p[-10:] if len(p) >= 10 else p
 
+# ✅ FIXED - Sabzi wali photo + Placeholder sab block
 def fix_old_firebase_url(img: str) -> str:
     if not img: return ""
     img = img.strip()
+    # ✅ 1. Sabzi wali photo - Chahe kahi se bhi aaye, block karo
+    if "1542838132" in img: return ""
+    if "1542838132-92c53300491e" in img: return ""
+    if "photo-1542838132" in img: return ""
+    # ✅ 2. Placeholder / Fake photo block
     if "via.placeholder" in img or "placeholder.com" in img: return ""
+    if "bazarhaat" in img.lower() and "firebasestorage" not in img.lower(): return ""
+    # ✅ 3. Double-encoded URL fix
     if "%252F" in img: img = img.replace("%252F", "%2F")
     if "%253A" in img: img = img.replace("%253A", "%3A")
     if "%253F" in img: img = img.replace("%253F", "%3F")

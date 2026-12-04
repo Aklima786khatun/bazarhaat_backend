@@ -96,27 +96,20 @@ def clean_phone(p: str) -> str:
     p = str(p).replace("+91","").replace(" ","").replace("-","").strip()
     return p[-10:] if len(p) >= 10 else p
 
-# ✅ FIXED - Sabzi wali photo + Placeholder sab block
 def fix_old_firebase_url(img: str) -> str:
     if not img: return ""
     img = img.strip()
-    # ✅ 1. Sabzi wali photo - Chahe kahi se bhi aaye, block karo
     if "1542838132" in img: return ""
     if "1542838132-92c53300491e" in img: return ""
     if "photo-1542838132" in img: return ""
-    # ✅ 2. Placeholder / Fake photo block
     if "via.placeholder" in img or "placeholder.com" in img: return ""
     if "bazarhaat" in img.lower() and "firebasestorage" not in img.lower(): return ""
-    # ✅ 3. Double-encoded URL fix
     if "%252F" in img: img = img.replace("%252F", "%2F")
     if "%253A" in img: img = img.replace("%253A", "%3A")
     if "%253F" in img: img = img.replace("%253F", "%3F")
     if "?alt=media?alt=media" in img: img = img.replace("?alt=media?alt=media", "?alt=media")
     if "?alt=media&alt=media" in img: img = img.replace("?alt=media&alt=media", "?alt=media")
     return img
-
-
-
 
 class Vendor(Base):
     __tablename__ = "vendors"
@@ -362,14 +355,19 @@ def packaging_complete(order_id: str):
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
+        if o.status not in ["Accepted_by_Vendor","Accepted","Preparing"]:
+            return {"success": False, "message": f"Order ab {o.status} hai - Pehle Vendor Accept karega"}
         o.status = "ReadyForPickup"
+        if not o.pickup_otp:
+            o.pickup_otp = str(random.randint(1000,9999))
         o.packed_at = datetime.now(IST).strftime("%I:%M %p")
         db.commit()
-        return {"success": True, "status": "ReadyForPickup"}
+        return {"success": True, "status": "ReadyForPickup", "pickup_otp": o.pickup_otp}
     finally: db.close()
 
 @app.get("/api/status")
 def status_api(): return {"status": "OK", "message": "BazarHaat Backend Live"}
+
 @app.post("/api/customer/auth/firebase-verify")
 def firebase_verify_customer(req: FirebaseVerifyRequest):
     db = SessionLocal()
@@ -437,8 +435,6 @@ def register_customer(req: CustomerRegisterRequest):
         return {"success": True, "customer": {"id": new_customer.id, "phone": new_customer.phone, "name": new_customer.name, "town": new_customer.town, "pincode": new_customer.pincode, "address": new_customer.address}}
     finally: db.close()
 
-
-
 @app.post("/api/customer/place-order")
 def customer_place_order(req: PlaceOrderRequest):
     phone = clean_phone(req.phone or req.customerPhone or "")
@@ -489,7 +485,9 @@ def customer_place_order_alias(req: PlaceOrderRequest): return customer_place_or
 def place_order_generic(req: dict):
     db = SessionLocal()
     try:
-        phone = clean_phone(req.get("customerPhone") or req.get("phone") or "9876543210")
+        phone = clean_phone(req.get("customerPhone") or req.get("phone") or "")
+        if len(phone) != 10:
+            raise HTTPException(status_code=400, detail="Phone chahiye - 10 digit")
         order_id = f"BH-{random.randint(100,999)}-{uuid.uuid4().hex[:3].upper()}"
         delivery_otp = str(req.get("otp")) if req.get("otp") else str(random.randint(1000,9999))
         items_list = req.get("items") or req.get("cart") or []
@@ -512,6 +510,7 @@ def place_order_generic(req: dict):
         new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.get("house_no") or "", street=req.get("street") or "", landmark=req.get("landmark") or "", town=req.get("town") or "Hatidhura", pincode=req.get("pincode") or "783332", customer_lat=float(req.get("customer_lat") or req.get("lat") or 0), customer_lng=float(req.get("customer_lng") or req.get("lng") or 0), status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items), created_at=now_dt, eta=eta_str)
         db.add(new_order); db.commit()
         return {"success": True, "id": order_id, "order_id": order_id, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id, "store_id": store_id, "created_at": created_at_str, "eta": eta_str}
+    except HTTPException: raise
     except Exception as e:
         db.rollback(); print(f"❌ /api/orders Error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
@@ -592,7 +591,7 @@ def vendor_login(req: VendorLoginRequest):
         if uid: v = db.query(Vendor).filter(Vendor.id == uid).first()
         if not v and phone: v = db.query(Vendor).filter(Vendor.phone == phone).first()
         if not v: raise HTTPException(status_code=404, detail="User ID not found - Pehle Create Account karo")
-        if v.password and pwd and v.password.strip() != pwd: raise HTTPException(status_code=401, detail="Wrong Password - Jo Password Create Account me dala tha wahi dalo")
+        if not v.password or v.password.strip() != pwd: raise HTTPException(status_code=401, detail="Wrong Password - Jo Password Create Account me dala tha wahi dalo")
         try: store_ids = json.loads(v.store_ids or "[]")
         except: store_ids = []
         if not store_ids and v.store_id: store_ids = [v.store_id]
@@ -649,7 +648,6 @@ def get_products(category: Optional[str]=None, vendor_id: Optional[str]=None, st
         if category and category!="All": q = q.filter(Product.category.ilike(f"%{category}%"))
         result = [product_to_dict(p) for p in q.limit(200).all()]
         if not result:
-            # ✅ FIXED - Fallback me bhi vendor_id / store_id filter lagaya
             q2 = db.query(Product)
             if vendor_id: q2 = q2.filter(Product.vendor_id==vendor_id)
             if store_id: q2 = q2.filter(Product.store_id==store_id)
@@ -669,7 +667,6 @@ def get_vendor_products(vendor_id: str):
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
-# ✅ SIRF 1 PRODUCT CREATE - NO DUPLICATE LOCK
 @app.post("/api/vendor/products")
 @app.post("/vendor/add-product")
 async def vendor_add_product(
@@ -716,9 +713,6 @@ async def vendor_add_product(
             final_price = 0
         final_price = float(final_price)
         final_discount = float(discount or discount_percent or 0)
-
-        # ✅ NO DUPLICATE LOCK - Har baar naya Product banega, kuch nahi bolega
-
         upload_file = image or image_file or file
         image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
@@ -803,7 +797,6 @@ def vendor_stats(vendor_id: str, store_id: Optional[str]=None):
         if store_id: pc_q = pc_q.filter(Product.store_id == store_id)
         pc = pc_q.count()
         new_orders = q.filter(Order.status == "New").count()
-        # ✅ FIXED - Har income me store_id filter lagaya
         def _sum_with_store(status=None):
             sq = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id)
             if store_id: sq = sq.filter(Order.store_id == store_id)
@@ -811,8 +804,7 @@ def vendor_stats(vendor_id: str, store_id: Optional[str]=None):
             return sq.scalar() or 0
         total_income = _sum_with_store()
         delivered_income = _sum_with_store("Delivered")
-        # ✅ FIXED - today_start ko IST aware banaya
-        today_start = datetime.combine(datetime.now(IST).date(), datetime.min.time(), tzinfo=IST)
+        today_start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
         today_orders = q.filter(Order.created_at >= today_start).count()
         today_income_q = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.created_at >= today_start)
         if store_id: today_income_q = today_income_q.filter(Order.store_id == store_id)
@@ -826,17 +818,12 @@ def vendor_accept_order(order_id: str):
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
-        # ✅ FIXED - Agar pehle se aage badh gaya hai, to dobara Accept mat karo
-        if o.status in ["Accepted_by_Vendor", "ReadyForPickup", "PickedUp", "OutForDelivery", "Delivered"] and o.pickup_otp:
+        if o.status in ["Accepted_by_Vendor", "ReadyForPickup", "Accepted_by_Rider", "Picked_by_Rider", "OutForDelivery", "Delivered"] and o.pickup_otp:
             return {"success": True, "order_id": order_id, "status": o.status, "pickup_otp": o.pickup_otp}
         pickup_otp = str(random.randint(1000,9999)); o.status = "Accepted_by_Vendor"; o.pickup_otp = pickup_otp; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Vendor", "pickup_otp": pickup_otp, "message": f"Rider ko bhej diya - Pickup OTP {pickup_otp}"}
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
-
-
-
 
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
@@ -845,7 +832,6 @@ def vendor_update_status(order_id: str, data: dict):
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
         ns = data.get("status") or data.get("new_status") or ""
-        # ✅ FIXED - ReadyForPickup bhi allow kiya
         if ns in ["Preparing","OutForDelivery","Accepted","Accepted_by_Vendor","ReadyForPickup","Picked_by_Rider","Delivered","Rejected_by_Vendor"]:
             o.status = ns; db.commit(); return {"success": True, "order_id": order_id, "status": ns}
         raise HTTPException(status_code=400, detail="Invalid status")
@@ -875,8 +861,7 @@ def vendor_masked_call(order_id: str):
 def get_rider_available_orders(store_id: Optional[str]=None):
     db = SessionLocal()
     try:
-        # ✅ FIXED - ReadyForPickup ADD kiya, New + Picked_by_Rider HATAYA
-        q = db.query(Order).filter(Order.status.in_(["Accepted_by_Vendor","ReadyForPickup","Assigned","Accepted_by_Rider"]))
+        q = db.query(Order).filter(Order.status.in_(["Accepted_by_Vendor","ReadyForPickup","Assigned"]))
         if store_id: q = q.filter(Order.store_id == store_id)
         orders = q.order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
@@ -889,7 +874,6 @@ def rider_accept_order(order_id: str, data: dict):
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
         if o.status == "New": raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pehle Vendor Accept karega")
-        # ✅ FIXED - ReadyForPickup bhi Accept hoga
         if o.status not in ["Accepted_by_Vendor","ReadyForPickup","Assigned"]: raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
         rider_id = (data.get("rider_id") or "").strip()
         if not rider_id: raise HTTPException(status_code=400, detail="rider_id chahiye")
@@ -905,6 +889,8 @@ def rider_deliver_order(order_id: str, data: dict):
         o=db.query(Order).filter(Order.id==order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
         if o.status == "Delivered": return {"success": True, "message": "Pehle se Delivered hai"}
+        if o.status != "Picked_by_Rider":
+            raise HTTPException(status_code=400, detail="Pehle Pickup karo!")
         entered = str(data.get("delivery_otp") or data.get("otp") or "").strip(); real = str(o.delivery_otp or o.otp or "").strip()
         if entered != real: raise HTTPException(status_code=400, detail="Wrong Delivery OTP - Customer se sahi OTP lo")
         o.status="Delivered"
@@ -1006,6 +992,8 @@ def admin_payout_approve(payout_id: str):
     try:
         p = db.query(Payout).filter(Payout.id == payout_id).first()
         if not p: raise HTTPException(status_code=404, detail="Payout not found")
+        if p.status == "Paid":
+            return {"success": True, "payout_id": payout_id, "status": "Paid", "message": "Pehle se Paid hai"}
         p.status = "Paid"
         r = db.query(Rider).filter(Rider.id == p.rider_id).first()
         if r: r.earning = max(0, (r.earning or 0) - (p.amount or 0))
@@ -1032,6 +1020,9 @@ def request_payout(data: dict):
         except: amt = 0
         if amt <= 0: raise HTTPException(status_code=400, detail="Amount sahi dalo")
         if not data.get("rider_id"): raise HTTPException(status_code=400, detail="rider_id chahiye")
+        r = db.query(Rider).filter(Rider.id == data.get("rider_id")).first()
+        if r and amt > float(r.earning or 0):
+            raise HTTPException(status_code=400, detail=f"Kamai se zyada nahi le sakte - Kamai: {r.earning}")
         payout=Payout(id=new_id, rider_id=data.get("rider_id"), amount=amt, method=data.get("method"), upi_id=data.get("upi_id"), bank_account=data.get("bank_account"), ifsc=data.get("ifsc"), status="Processing")
         db.add(payout); db.commit(); return {"success":True, "payout_id":new_id}
     finally: db.close()
@@ -1070,6 +1061,10 @@ def verify_pickup(data: dict):
         if not o: return {"success": False, "message": "Order not found"}
         if o.status == "Picked_by_Rider": return {"success": True, "order_id": order_id, "status": "Picked_by_Rider", "message": "Pehle se Pickup ho gaya hai"}
         if o.status == "Delivered": return {"success": False, "message": "Ye Order pehle se Delivered hai"}
+        if o.status not in ["Accepted_by_Vendor","ReadyForPickup","Accepted_by_Rider","Assigned"]:
+            return {"success": False, "message": f"Order ab {o.status} hai - Pehle Vendor Accept karega"}
+        if o.rider_id and rider_id and o.rider_id != rider_id:
+            return {"success": False, "message": "Ye Order dusre Rider ka hai"}
         if not o.pickup_otp: return {"success": False, "message": "Vendor ne abhi Accept nahi kiya - Pickup OTP nahi bana"}
         if entered != str(o.pickup_otp).strip(): return {"success": False, "message": "Wrong Pickup OTP - Vendor se sahi OTP lo"}
         o.status = "Picked_by_Rider"
@@ -1100,7 +1095,7 @@ def verify_delivery_otp(data: dict):
         o.status = "Delivered"
         if rider_id: o.rider_id = rider_id
         try:
-            r = db.query(Rider).filter(Rider.id == rider_id).first()
+            r = db.query(Rider).filter(Rider.id == (rider_id or o.rider_id)).first()
             if r:
                 r.earning = float(r.earning or 0) + float(o.earning or 0)
                 r.total_deliveries = int(r.total_deliveries or 0) + 1
@@ -1116,17 +1111,27 @@ def verify_delivery_otp(data: dict):
 def migrate_vendor(old_id: str, new_id: str):
     db = SessionLocal()
     try:
+        if old_id.strip() == new_id.strip():
+            return {"success": False, "error": "old_id aur new_id same hai - alag daalo"}
         orders = db.query(Order).filter(Order.vendor_id == old_id).all()
-        for o in orders: o.vendor_id = new_id
+        for o in orders:
+            o.vendor_id = new_id
+            try:
+                items = json.loads(o.items) if o.items else []
+                changed = False
+                for it in items:
+                    if isinstance(it, dict) and str(it.get("vendor_id") or it.get("vendorId") or "") == old_id:
+                        it["vendor_id"] = new_id; it["vendorId"] = new_id; changed = True
+                if changed: o.items = json.dumps(items)
+            except: pass
         prods = db.query(Product).filter(Product.vendor_id == old_id).all()
+        v_new = db.query(Vendor).filter(Vendor.id == new_id).first()
         for p in prods:
             p.vendor_id = new_id
-            if not p.store_id:
-                v = db.query(Vendor).filter(Vendor.id == new_id).first()
-                if v and v.store_id: p.store_id = v.store_id
-        old_v = db.query(Vendor).filter(Vendor.id == old_id).first(); new_v = db.query(Vendor).filter(Vendor.id == new_id).first()
+            if not p.store_id and v_new and v_new.store_id: p.store_id = v_new.store_id
+        old_v = db.query(Vendor).filter(Vendor.id == old_id).first(); new_v = v_new
         if old_v and not new_v:
-            new_vendor = Vendor(id=new_id, name=old_v.name, owner=old_v.owner, phone=old_v.phone, address=old_v.address, city=old_v.city, categories=old_v.categories, status="approved", isOnline=True, isActive=True, orders=old_v.orders or 0, password=old_v.password, store_id=old_v.store_id)
+            new_vendor = Vendor(id=new_id, name=old_v.name, owner=old_v.owner, phone=old_v.phone, address=old_v.address, city=old_v.city, categories=old_v.categories, status="approved", isOnline=True, isActive=True, orders=old_v.orders or 0, password=old_v.password, store_id=old_v.store_id, store_ids=old_v.store_ids or "[]", lat=old_v.lat or 0, lng=old_v.lng or 0)
             db.add(new_vendor)
         elif new_v: new_v.status = "approved"; new_v.isOnline = True; new_v.isActive = True
         db.commit(); return {"success": True, "message": f"Ho gaya! {len(orders)} Orders + {len(prods)} Products transfer ho gaye", "orders": len(orders), "products": len(prods), "old_id": old_id, "new_id": new_id}
@@ -1144,7 +1149,19 @@ def remove_sabzi_image():
         for p in all_p:
             img = (p.image or "")
             if "1542838132" in img: p.image = ""; fixed += 1
-        db.commit(); return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product se Sabzi wali photo hat gayi", "fixed": fixed}
+        all_o = db.query(Order).all(); fixed_orders = 0
+        for o in all_o:
+            try: items = json.loads(o.items) if o.items else []
+            except: continue
+            changed = False
+            for it in items:
+                if isinstance(it, dict):
+                    for k in ["image","imageUrl","image_url","img","photo"]:
+                        if k in it and "1542838132" in str(it[k]):
+                            it[k] = ""; changed = True
+            if changed:
+                o.items = json.dumps(items); fixed_orders += 1
+        db.commit(); return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product + {fixed_orders} Order se Sabzi wali photo hat gayi", "fixed": fixed, "fixed_orders": fixed_orders}
     finally: db.close()
 
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")

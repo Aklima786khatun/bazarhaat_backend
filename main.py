@@ -654,46 +654,8 @@ def get_vendor_products(vendor_id: str):
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
-# ✅ SIRF 1 PRODUCT CREATE - Duplicate wala delete kar diya hai
 @app.post("/api/vendor/products")
-@app.post("/vendor/add-product")
-async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str = Form(""), storeId: str = Form(""), name: str = Form(None), Product_Name: str = Form(None), price: float = Form(None), sell_price: float = Form(None), original_price: float = Form(0), discount: float = Form(0), discount_percent: float = Form(0), stock: int = Form(100), category: str = Form("General"), offer_text: str = Form(""), description: str = Form(""), image: UploadFile = File(None), image_file: UploadFile = File(None), file: UploadFile = File(None)):
-    db = SessionLocal()
-    try:
-        vendor_id = str(vendor_id or MAIN_VENDOR).strip()
-        if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
-        final_store_id = str(store_id or storeId or "").strip()
-        if not final_store_id:
-            v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
-            if v and v.store_id: final_store_id = v.store_id
-        final_name = str(name or Product_Name or "Product").strip()
-        if final_name == "None" or final_name == "": final_name = "Product"
-        final_category = str(category or "General").strip(); final_offer = str(offer_text or "").strip(); final_desc = str(description or "").strip()
-        if not final_desc or final_desc == "None": final_desc = f"Fresh {final_name} - Premium Quality from BazarHaat"
-        final_price = price
-        if final_price is None: final_price = sell_price
-        if final_price is None: final_price = 0
-        final_price = float(final_price); final_discount = float(discount or discount_percent or 0)
-        upload_file = image or image_file or file; image_url = ""
-        if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
-            try:
-                safe_name = os.path.basename(upload_file.filename).replace(" ", "_")
-                filename = f"{uuid.uuid4().hex[:8]}_{safe_name}"
-                image_url = upload_to_firebase(upload_file.file, filename, folder="bazarhaat_products")
-                print(f"✅ Firebase Upload: {image_url}")
-            except Exception as e:
-                print(f"❌ Firebase error: {e}"); raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)} - Firebase Rules check karo")
-        else:
-            image_url = ""
-        if not final_offer and final_discount: final_offer = f"{int(final_discount)}% OFF"
-        new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
-        db.add(new_product); db.commit(); db.refresh(new_product)
-        print(f"✅ PRODUCT ADDED: {final_name} - ₹{final_price} - {vendor_id} - Store:{final_store_id}")
-        return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": image_url, "store_id": final_store_id, "vendor_id": vendor_id}
-    except HTTPException as he: raise he
-    except Exception as e: db.rollback(); import traceback; traceback.print_exc(); print(f"❌ Add product error: {e}"); raise HTTPException(status_code=500, detail=str(e))
-    finally: db.close()
-
+async def create_vendor_product(...)
 @app.put("/api/vendor/products/{pid}")
 async def update_vendor_product(pid: int, image: UploadFile = File(None), vendor_id: str = Form(""), store_id: str = Form(""), name: str = Form(""), price: str = Form(""), sell_price: str = Form(""), original_price: str = Form(""), discount: str = Form(""), stock: str = Form(""), category: str = Form(""), offer_text: str = Form(""), description: str = Form("")):
     db = SessionLocal()

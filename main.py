@@ -103,7 +103,7 @@ def fix_old_firebase_url(img: str) -> str:
     if "1542838132-92c53300491e" in img: return ""
     if "photo-1542838132" in img: return ""
     if "via.placeholder" in img or "placeholder.com" in img: return ""
-    if "bazarhaat" in img.lower() and "firebasestorage" not in img.lower(): return ""
+
     if "%252F" in img: img = img.replace("%252F", "%2F")
     if "%253A" in img: img = img.replace("%253A", "%3A")
     if "%253F" in img: img = img.replace("%253F", "%3F")
@@ -686,7 +686,12 @@ async def vendor_add_product(
     description: str = Form(""),
     image: UploadFile = File(None),
     image_file: UploadFile = File(None),
-    file: UploadFile = File(None)
+    file: UploadFile = File(None),
+    image_url: str = Form(""),
+    imageUrl: str = Form(""),
+    image_url_text: str = Form(""),
+    base64_image: str = Form(""),
+    image_base64: str = Form("")
 ):
     db = SessionLocal()
     try:
@@ -713,25 +718,63 @@ async def vendor_add_product(
             final_price = 0
         final_price = float(final_price)
         final_discount = float(discount or discount_percent or 0)
+
+        # --- FIX 1: Text wali URL le lo - YE LINE DELETE MAT KARNA ---
+        final_image_url = (image_url or imageUrl or image_url_text or "").strip()
+        if final_image_url in ["None", "null", "undefined"]:
+            final_image_url = ""
+
+        # --- FIX 1B: Agar image_url me hi Base64 aa gaya hai ---
+        if final_image_url.startswith("data:image") or (len(final_image_url) > 2000 and "http" not in final_image_url):
+            try:
+                import base64, io
+                b64_tmp = final_image_url.split(",", 1)[1] if "," in final_image_url else final_image_url
+                file_bytes = base64.b64decode(b64_tmp)
+                filename = f"{uuid.uuid4().hex[:8]}_product.jpg"
+                final_image_url = upload_to_firebase(io.BytesIO(file_bytes), filename, folder="bazarhaat_products")
+                print(f"✅ image_url Base64 Upload: {final_image_url}")
+            except Exception as e:
+                print(f"❌ image_url Base64 error: {e}")
+                final_image_url = ""
+
+        # --- FIX 2: File aayi hai to Firebase me daalo ---
         upload_file = image or image_file or file
-        image_url = ""
         if upload_file and getattr(upload_file, 'filename', None) and upload_file.filename:
             try:
                 safe_name = os.path.basename(upload_file.filename).replace(" ", "_")
                 filename = f"{uuid.uuid4().hex[:8]}_{safe_name}"
-                image_url = upload_to_firebase(upload_file.file, filename, folder="bazarhaat_products")
-                print(f"✅ Firebase Upload: {image_url}")
+                final_image_url = upload_to_firebase(upload_file.file, filename, folder="bazarhaat_products")
+                print(f"✅ Firebase Upload: {final_image_url}")
             except Exception as e:
                 print(f"❌ Firebase error: {e}")
                 raise HTTPException(status_code=500, detail=f"Photo upload fail ho gaya: {str(e)}")
+
+        # --- FIX 3: Base64 alag se aaya hai to usko handle karo ---
+        b64 = (base64_image or image_base64 or "").strip()
+        if not final_image_url and b64 and len(b64) > 100:
+            try:
+                import base64, io
+                if "," in b64:
+                    b64 = b64.split(",", 1)[1]
+                file_bytes = base64.b64decode(b64)
+                filename = f"{uuid.uuid4().hex[:8]}_product.jpg"
+                final_image_url = upload_to_firebase(io.BytesIO(file_bytes), filename, folder="bazarhaat_products")
+                print(f"✅ Base64 Upload: {final_image_url}")
+            except Exception as e:
+                print(f"❌ Base64 error: {e}")
+
+        if not final_image_url:
+            print(f"⚠️ WARNING: Product {final_name} bina Photo ke ban raha hai - App ne Photo bheji hi nahi!")
+
         if not final_offer and final_discount:
             final_offer = f"{int(final_discount)}% OFF"
-        new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
+
+        new_product = Product(name=final_name, price=final_price, original_price=float(original_price or final_price), discount=final_discount, offer_text=final_offer, stock=int(stock), image=final_image_url, category=final_category, vendor_id=vendor_id, description=final_desc, store_id=final_store_id)
         db.add(new_product)
         db.commit()
         db.refresh(new_product)
-        print(f"✅ PRODUCT ADDED: {final_name} - {final_price} - {vendor_id} - Store:{final_store_id}")
-        return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": image_url, "store_id": final_store_id, "vendor_id": vendor_id}
+        print(f"✅ PRODUCT ADDED: {final_name} - {final_price} - {vendor_id} - Store:{final_store_id} - Image:{final_image_url[:80]}")
+        return {"success": True, "product_id": new_product.id, "message": "Product Added", "image": final_image_url, "imageUrl": final_image_url, "store_id": final_store_id, "vendor_id": vendor_id}
     except HTTPException as he:
         raise he
     except Exception as e:
@@ -742,7 +785,6 @@ async def vendor_add_product(
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         db.close()
-
 @app.delete("/api/vendor/products/{pid}")
 def delete_vendor_product(pid: int):
     db = SessionLocal()
@@ -811,7 +853,6 @@ def vendor_stats(vendor_id: str, store_id: Optional[str]=None):
         today_income = today_income_q.scalar() or 0
         return {"product_count": int(pc), "total_orders": int(total_orders), "new_orders": int(new_orders), "pending_orders": int(new_orders), "today_income": float(today_income), "today_orders": int(today_orders), "total_income": float(total_income), "earnings": float(delivered_income), "vendor_id": vendor_id, "rating": 4.8}
     finally: db.close()
-
 @app.post("/api/vendor/orders/{order_id}/accept")
 def vendor_accept_order(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()

@@ -899,14 +899,25 @@ def vendor_masked_call(order_id: str):
     finally: db.close()
 
 @app.get("/api/rider/orders")
+@app.get("/api/orders")
 def get_rider_available_orders(store_id: Optional[str]=None):
     db = SessionLocal()
     try:
-        q = db.query(Order).filter(Order.status.in_(["Accepted_by_Vendor","ReadyForPickup","Assigned"]))
-        if store_id: q = q.filter(Order.store_id == store_id)
+        # ✅ FIX: Accepted_by_Rider / Picked_by_Rider bhi dikhega, warna Accept ke baad order gayab ho jata tha
+        q = db.query(Order).filter(Order.status.in_([
+            "Accepted_by_Vendor",
+            "ReadyForPickup",
+            "Assigned",
+            "Accepted_by_Rider",
+            "Picked_by_Rider",
+            "OutForDelivery"
+        ]))
+        if store_id:
+            q = q.filter(Order.store_id == store_id)
         orders = q.order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
-    finally: db.close()
+    finally:
+        db.close()
 
 @app.post("/api/rider/orders/{order_id}/accept")
 def rider_accept_order(order_id: str, data: dict):

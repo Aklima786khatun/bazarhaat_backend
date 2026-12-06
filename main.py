@@ -77,19 +77,19 @@ MAIN_VENDOR = "ANAMU7028"
 OLD_VENDOR = "VENDOR-1793297620"
 DEFAULT_IMG = ""
 
-FIXED_STORES = [
-    {"id": "BH-ST-001", "name": "Hatidhura", "address": "Hatidhura, Dhubri - 783332", "city": "Hatidhura, Dhubri", "pincode": "783332", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-002", "name": "Shimultapu", "address": "Shimultapu, Kokrajhar - 783361", "city": "Shimultapu, Kokrajhar", "pincode": "783361", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-003", "name": "Gossaigaon", "address": "Gossaigaon, Kokrajhar - 783360", "city": "Gossaigaon, Kokrajhar", "pincode": "783360", "lat": 26.4, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "RAJ2360"},
-    {"id": "BH-ST-004", "name": "Chapar", "address": "Chapar, Dhubri - 783348", "city": "Chapar, Dhubri", "pincode": "783348", "lat": 26.2, "lng": 90.0, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-005", "name": "Gauripur", "address": "Gauripur, Dhubri - 783331", "city": "Gauripur, Dhubri", "pincode": "783331", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-006", "name": "Golokganj", "address": "Golokganj, Dhubri - 783334", "city": "Golokganj, Dhubri", "pincode": "783334", "lat": 26.1, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-007", "name": "Agomani", "address": "Agomani, Dhubri - 783335", "city": "Agomani, Dhubri", "pincode": "783335", "lat": 26.2, "lng": 89.9, "customerRadiusKm": 7.0, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-008", "name": "Dhubri - 1", "address": "Dhubri Town - Left - 783301", "city": "Dhubri Town - Left", "pincode": "783301", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-009", "name": "Dhubri - 2", "address": "Dhubri Town - Right - 783301", "city": "Dhubri Town - Right", "pincode": "783301", "lat": 26.0, "lng": 89.9, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-010", "name": "Kokrajhar - 1", "address": "Kokrajhar Town - Left - 783370", "city": "Kokrajhar Town - Left", "pincode": "783370", "lat": 26.4, "lng": 90.2, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
-    {"id": "BH-ST-011", "name": "Kokrajhar - 2", "address": "Kokrajhar Town - Right - 783370", "city": "Kokrajhar Town - Right", "pincode": "783370", "lat": 26.4, "lng": 90.2, "customerRadiusKm": 3.5, "vendorId": "ANAMU7028"},
-]
+FIXED_STORES = {
+  "BH-ST-001": {"name": "Hatidhura", "lat": 26.3227, "lng": 89.8546, "radius_km": 7.0, "pincode": "783332"},
+  "BH-ST-002": {"name": "Shimultapu", "lat": 26.4509, "lng": 89.8750, "radius_km": 7.0, "pincode": "783361"},
+  "BH-ST-003": {"name": "Gossaigaon", "lat": 26.4404, "lng": 89.9818, "radius_km": 7.0, "pincode": "783360"},
+  "BH-ST-004": {"name": "Chapar", "lat": 26.2700, "lng": 90.4600, "radius_km": 7.0, "pincode": "783348"},
+  "BH-ST-005": {"name": "Gauripur", "lat": 26.0900, "lng": 89.9850, "radius_km": 7.0, "pincode": "783331"},
+  "BH-ST-006": {"name": "Golokganj", "lat": 26.1000, "lng": 89.8200, "radius_km": 7.0, "pincode": "783334"},
+  "BH-ST-007": {"name": "Agomani", "lat": 26.1900, "lng": 89.7800, "radius_km": 7.0, "pincode": "783335"},
+  "BH-ST-008": {"name": "Dhubri - 1", "lat": 26.0180, "lng": 89.9850, "radius_km": 3.5, "pincode": "783301"},
+  "BH-ST-009": {"name": "Dhubri - 2", "lat": 26.0220, "lng": 90.0050, "radius_km": 3.5, "pincode": "783301"},
+  "BH-ST-010": {"name": "Kokrajhar - 1", "lat": 26.4000, "lng": 90.2700, "radius_km": 3.5, "pincode": "783370"},
+  "BH-ST-011": {"name": "Kokrajhar - 2", "lat": 26.4100, "lng": 90.2900, "radius_km": 3.5, "pincode": "783370"},
+}
 
 def clean_phone(p: str) -> str:
     if not p: return ""

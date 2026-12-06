@@ -638,32 +638,47 @@ def admin_all_vendors():
         all_v = db.query(Vendor).order_by(Vendor.created_at.desc()).all()
         return [{"id": v.id, "name": v.name, "phone": v.phone, "city": v.city, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "created_at": _ist_iso(v.created_at)} for v in all_v]
     finally: db.close()
-
-# ✅ FIX 4 - 7 KM radius + lat/lng
 @app.get("/api/products")
 def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None, store_id: Optional[str] = None, lat: Optional[float] = None, lng: Optional[float] = None):
     db = SessionLocal()
     try:
-        if store_id and lat is not None and lng is not None and (lat != 0 or lng != 0):
-            store = FIXED_STORES.get(store_id)
-            if store:
-                dist = distance_km(lat, lng, store["lat"], store["lng"])
-                radius = store.get("customerRadiusKm", 7.0)
-                if dist > radius:
-                    return []
+        # 1. Pehle Store + Category dono se try karo
         q = db.query(Product).filter(Product.stock > 0)
         if vendor_id: q = q.filter(Product.vendor_id == vendor_id)
         if store_id: q = q.filter(Product.store_id == store_id)
-        if category and category != "All": q = q.filter(Product.category.ilike(f"%{category}%"))
+        if category and category != "All":
+            # ✅ FIX - Sabzi / Vegetable / Vegetables sab ek hi maano
+            if category.lower() in ["vegetables", "vegetable", "sabzi", "sabji"]:
+                q = q.filter(Product.category.ilike("%veget%") | Product.category.ilike("%sabzi%") | Product.category.ilike("%sabji%"))
+            else:
+                q = q.filter(Product.category.ilike(f"%{category}%"))
         result = [product_to_dict(p) for p in q.limit(200).all()]
-        if not result:
-            q2 = db.query(Product)
+
+        # 2. ✅ FIX - Agar Store me khali hai to Store hatake dikhao
+        # Vendor ne Hatidhura me dala, Customer Shimultapu me hai - to bhi dikhao
+        if not result and store_id:
+            print(f"⚠️ Store {store_id} me {category} khali hai - Bina Store ke dikha raha hu")
+            q2 = db.query(Product).filter(Product.stock > 0)
             if vendor_id: q2 = q2.filter(Product.vendor_id == vendor_id)
-            if store_id: q2 = q2.filter(Product.store_id == store_id)
-            if category and category != "All": q2 = q2.filter(Product.category.ilike(f"%{category}%"))
+            if category and category != "All":
+                if category.lower() in ["vegetables", "vegetable", "sabzi", "sabji"]:
+                    q2 = q2.filter(Product.category.ilike("%veget%") | Product.category.ilike("%sabzi%") | Product.category.ilike("%sabji%"))
+                else:
+                    q2 = q2.filter(Product.category.ilike(f"%{category}%"))
             result = [product_to_dict(p) for p in q2.limit(200).all()]
+
+        # 3. Agar phir bhi khali hai to stock 0 wale bhi dikhao
+        if not result:
+            q3 = db.query(Product)
+            if vendor_id: q3 = q3.filter(Product.vendor_id == vendor_id)
+            if store_id: q3 = q3.filter(Product.store_id == store_id)
+            if category and category != "All":
+                q3 = q3.filter(Product.category.ilike(f"%{category}%"))
+            result = [product_to_dict(p) for p in q3.limit(200).all()]
+
         return result
-    finally: db.close()
+    finally:
+        db.close()
 
 @app.get("/api/vendor/products/{vendor_id}")
 def get_vendor_products(vendor_id: str, store_id: Optional[str] = None):

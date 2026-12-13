@@ -659,7 +659,6 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
     db = SessionLocal()
     try:
         def _cat_filter(q, category):
-            # ✅ Ek hi jagah saara category logic
             if category and category != "All":
                 if category.lower() in ["vegetables", "vegetable", "sabzi", "sabji"]:
                     return q.filter(Product.category.ilike("%veget%") | Product.category.ilike("%sabzi%") | Product.category.ilike("%sabji%"))
@@ -672,29 +671,28 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
         if vendor_id: q = q.filter(Product.vendor_id == vendor_id)
         if store_id: q = q.filter(Product.store_id == store_id)
         q = _cat_filter(q, category)
-        result = [product_to_dict(p) for p in q.limit(200).all()]
+        result = [product_to_dict(p) for p in q.order_by(Product.id.desc()).limit(1000).all()]
 
         # 2. Store hatake - Sirf Vendor + Category se
         if not result and store_id:
-            print(f"⚠️ Store {store_id} me {category} khali hai - Bina Store ke dikha raha hu")
+            print(f"Store {store_id} me {category} khali hai - Bina Store ke dikha raha hu")
             q2 = db.query(Product).filter(Product.stock > 0)
             if vendor_id: q2 = q2.filter(Product.vendor_id == vendor_id)
             q2 = _cat_filter(q2, category)
-            result = [product_to_dict(p) for p in q2.limit(200).all()]
+            result = [product_to_dict(p) for p in q2.order_by(Product.id.desc()).limit(1000).all()]
 
-        # 3. ✅ FIX - Ab Store BHI hataya + Category fix bhi lagaya
+        # 3. Ab Store BHI hataya
         if not result:
-            q3 = db.query(Product)  # Stock 0 wale bhi
+            q3 = db.query(Product)
             if vendor_id: q3 = q3.filter(Product.vendor_id == vendor_id)
-            # ❌ Yahan store_id mat lagao - Nahi to phir se khali aayega
             q3 = _cat_filter(q3, category)
-            result = [product_to_dict(p) for p in q3.limit(200).all()]
+            result = [product_to_dict(p) for p in q3.order_by(Product.id.desc()).limit(1000).all()]
 
         # 4. Last - Agar phir bhi khali hai to sab kuch dikhao
         if not result:
             q4 = db.query(Product).filter(Product.stock > 0)
             if vendor_id: q4 = q4.filter(Product.vendor_id == vendor_id)
-            result = [product_to_dict(p) for p in q4.limit(200).all()]
+            result = [product_to_dict(p) for p in q4.order_by(Product.id.desc()).limit(1000).all()]
 
         return result
     finally:
@@ -708,11 +706,11 @@ def get_vendor_products(vendor_id: str, store_id: Optional[str] = None):
         if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
         q = db.query(Product).filter(Product.vendor_id == vendor_id)
         if store_id: q = q.filter(Product.store_id == store_id)
-        p = q.limit(200).all()
+        p = q.order_by(Product.id.desc()).limit(1000).all()
         if not p and vendor_id == MAIN_VENDOR:
             q2 = db.query(Product).filter(Product.vendor_id == OLD_VENDOR)
             if store_id: q2 = q2.filter(Product.store_id == store_id)
-            p = q2.limit(200).all()
+            p = q2.order_by(Product.id.desc()).limit(1000).all()
         return [product_to_dict(x) for x in p]
     finally: db.close()
 
@@ -837,7 +835,6 @@ def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
         today_income = today_income_q.scalar() or 0
         return {"product_count": int(pc), "total_orders": int(total_orders), "new_orders": int(new_orders), "pending_orders": int(new_orders), "today_income": float(today_income), "today_orders": int(today_orders), "total_income": float(total_income), "earnings": float(delivered_income), "vendor_id": vendor_id, "rating": 4.8}
     finally: db.close()
-
 @app.post("/api/vendor/orders/{order_id}/accept")
 def vendor_accept_order(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()

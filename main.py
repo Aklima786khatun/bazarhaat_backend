@@ -2,7 +2,7 @@ import os, json, random, time, uuid, shutil, math
 from urllib.parse import quote_plus, quote
 from typing import Optional, List
 from datetime import datetime, timezone, timedelta
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -477,6 +477,42 @@ def customer_place_order(req: PlaceOrderRequest):
         if not store_id:
             v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
             if v and v.store_id: store_id = v.store_id
+
+        # ===== FIX: store_id khaali ho to town / pincode / lat-lng se nikal lo =====
+        if not store_id:
+            town_lower = (req.town or "").lower().strip()
+            # FIX: Town khaali hai to town se match mat karo, seedha pincode pe jao
+            # Nahi to "" in "Hatidhura" = True ho ke hamesha Hatidhura pakad lega
+            if town_lower:
+                for sid, s in FIXED_STORES.items():
+                    if s["name"].lower() in town_lower or town_lower in s["name"].lower():
+                        store_id = sid
+                        break
+            if not store_id and req.pincode:
+                for sid, s in FIXED_STORES.items():
+                    if s["pincode"] == str(req.pincode).strip():
+                        store_id = sid
+                        break
+            if not store_id:
+                c_lat = req.customer_lat or req.lat or 0
+                c_lng = req.customer_lng or req.lng or 0
+                if c_lat and c_lng:
+                    best = None
+                    best_d = 999999
+                    for sid, s in FIXED_STORES.items():
+                        d = distance_km(c_lat, c_lng, s["lat"], s["lng"])
+                        if d < best_d:
+                            best_d = d
+                            best = sid
+                    if best:
+                        store_id = best
+            if not store_id:
+                store_id = "BH-ST-001"
+
+        # Vendor bhi store se lo
+        if store_id in FIXED_STORES:
+            vendor_id = FIXED_STORES[store_id].get("vendorId", vendor_id)
+
         order_id = f"BH-{random.randint(100,999)}-{uuid.uuid4().hex[:3].upper()}"
         delivery_otp = str(random.randint(1000,9999))
         total = req.total or sum([float(i.get('price',0))*int(i.get('qty',1) if 'qty' in i else i.get('quantity',1)) for i in req.cart])
@@ -513,6 +549,42 @@ def place_order_generic(req: dict):
         vendor_id = req.get("vendor_id") or MAIN_VENDOR
         if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
         store_id = str(req.get("store_id") or req.get("storeId") or "").strip()
+
+        # ===== FIX: Generic order me bhi store_id fix =====
+        if not store_id:
+            town_lower = str(req.get("town") or "").lower().strip()
+            if town_lower:
+                for sid, s in FIXED_STORES.items():
+                    if s["name"].lower() in town_lower or town_lower in s["name"].lower():
+                        store_id = sid
+                        break
+            if not store_id and req.get("pincode"):
+                for sid, s in FIXED_STORES.items():
+                    if s["pincode"] == str(req.get("pincode")).strip():
+                        store_id = sid
+                        break
+            if not store_id:
+                try:
+                    c_lat = float(req.get("customer_lat") or req.get("lat") or 0)
+                    c_lng = float(req.get("customer_lng") or req.get("lng") or 0)
+                    if c_lat and c_lng:
+                        best = None
+                        best_d = 999999
+                        for sid, s in FIXED_STORES.items():
+                            d = distance_km(c_lat, c_lng, s["lat"], s["lng"])
+                            if d < best_d:
+                                best_d = d
+                                best = sid
+                        if best:
+                            store_id = best
+                except:
+                    pass
+            if not store_id:
+                store_id = "BH-ST-001"
+
+        if store_id in FIXED_STORES:
+            vendor_id = FIXED_STORES[store_id].get("vendorId", vendor_id)
+
         cust = db.query(Customer).filter(Customer.phone == phone).first()
         real_name = req.get("customerName") or "Customer"
         if (not real_name or real_name in ["User", "Customer"]) and cust: real_name = cust.name
@@ -520,6 +592,7 @@ def place_order_generic(req: dict):
         fixed_items = [fix_item_image(it, None) for it in (items_list or [])]
         for it in fixed_items:
             if not it.get("vendor_id"): it["vendor_id"] = vendor_id
+            if not it.get("store_id") and store_id: it["store_id"] = store_id; it["storeId"] = store_id
         earning = 10.0  # ✅ FIX
         now_dt = datetime.now(IST)
         created_at_str = now_dt.strftime("%d %b, %I:%M %p")
@@ -681,18 +754,12 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
             q2 = _cat_filter(q2, category)
             result = [product_to_dict(p) for p in q2.order_by(Product.id.desc()).limit(1000).all()]
 
-        # 3. Ab Store BHI hataya
+        # 3. Ab Store BHI hataya - Lekin Category abhi bhi rahegi
         if not result:
-            q3 = db.query(Product)
+            q3 = db.query(Product).filter(Product.stock > 0)
             if vendor_id: q3 = q3.filter(Product.vendor_id == vendor_id)
             q3 = _cat_filter(q3, category)
             result = [product_to_dict(p) for p in q3.order_by(Product.id.desc()).limit(1000).all()]
-
-        # 4. Last - Agar phir bhi khali hai to sab kuch dikhao
-        if not result:
-            q4 = db.query(Product).filter(Product.stock > 0)
-            if vendor_id: q4 = q4.filter(Product.vendor_id == vendor_id)
-            result = [product_to_dict(p) for p in q4.order_by(Product.id.desc()).limit(1000).all()]
 
         return result
     finally:
@@ -794,7 +861,50 @@ def fix_all_images():
             if old != new: p.image = new; fixed += 1
         db.commit(); return {"success": True, "fixed": fixed, "total": len(prods)}
     finally: db.close()
-
+@app.put("/api/vendor/products/{pid}")
+@app.post("/api/vendor/products/{pid}/update")
+@app.post("/api/vendor/products/update")
+async def update_vendor_product(pid: int = 0, request: Request = None):
+    data = {}
+    image_file = None
+    try:
+        ct = (request.headers.get("content-type") or "")
+        if "application/json" in ct:
+            data = await request.json() or {}
+        else:
+            form = await request.form()
+            for k, v in form.items():
+                # Photo file ko alag rakho, data me mat daalo
+                if hasattr(v, "filename"):
+                    if k in ["image", "image_file", "file"]:
+                        image_file = v
+                else:
+                    data[k] = v
+    except: pass
+    db = SessionLocal()
+    try:
+        if not pid:
+            pid = int(data.get("id") or data.get("product_id") or 0)
+        p = db.query(Product).filter(Product.id == pid).first()
+        if not p:
+            raise HTTPException(status_code=404, detail="Product not found")
+        if data.get("name"): p.name = str(data.get("name"))
+        if data.get("price") not in [None, ""]: p.price = float(data.get("price"))
+        if data.get("original_price") not in [None, ""]: p.original_price = float(data.get("original_price"))
+        if data.get("stock") not in [None, ""]: p.stock = int(data.get("stock"))
+        if data.get("category"): p.category = str(data.get("category"))
+        if data.get("description") is not None: p.description = str(data.get("description"))
+        if data.get("offer_text") is not None: p.offer_text = str(data.get("offer_text"))
+        if data.get("discount") not in [None, ""]: p.discount = float(data.get("discount"))
+        img = data.get("image") or data.get("imageUrl") or data.get("image_url") or ""
+        if isinstance(img, str) and img: p.image = fix_old_firebase_url(str(img))
+        if image_file and getattr(image_file, 'filename', None) and image_file.filename:
+            fname = f"{uuid.uuid4().hex[:8]}_{os.path.basename(image_file.filename).replace(' ','_')}"
+            p.image = upload_to_firebase(image_file.file, fname, folder="bazarhaat_products")
+        db.commit()
+        return {"success": True, "product_id": p.id, "message": "Product Updated"}
+    finally:
+        db.close()
 @app.get("/api/vendor/orders/{vendor_id}")
 def get_vendor_orders(vendor_id: str, store_id: Optional[str] = None):
     vendor_id = vendor_id.strip()
@@ -841,10 +951,13 @@ def vendor_accept_order(order_id: str):
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
+        if o.status in ["Rejected_by_Vendor", "Cancelled", "Delivered"]:
+            raise HTTPException(status_code=400, detail=f"Order {o.status} hai - Accept nahi ho sakta")
         if o.status in ["Accepted_by_Vendor", "ReadyForPickup", "Accepted_by_Rider", "Picked_by_Rider", "OutForDelivery", "Delivered"] and o.pickup_otp:
             return {"success": True, "order_id": order_id, "status": o.status, "pickup_otp": o.pickup_otp}
         pickup_otp = str(random.randint(1000,9999)); o.status = "Accepted_by_Vendor"; o.pickup_otp = pickup_otp; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Vendor", "pickup_otp": pickup_otp, "message": f"Rider ko bhej diya - Pickup OTP {pickup_otp}"}
+    except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
 
@@ -859,14 +972,18 @@ def vendor_update_status(order_id: str, data: dict):
             o.status = ns; db.commit(); return {"success": True, "order_id": order_id, "status": ns}
         raise HTTPException(status_code=400, detail="Invalid status")
     finally: db.close()
-
 @app.post("/api/vendor/orders/{order_id}/reject")
 def vendor_reject_order(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()
     try:
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
-        o.status = "Rejected_by_Vendor"; db.commit(); return {"success": True}
+        if o.status in ["Delivered", "Picked_by_Rider", "OutForDelivery", "Accepted_by_Rider", "Rejected_by_Vendor", "Cancelled"]:
+            raise HTTPException(status_code=400, detail=f"Order {o.status} hai - Reject nahi ho sakta")
+        o.status = "Rejected_by_Vendor"; db.commit()
+        return {"success": True, "order_id": order_id, "status": "Rejected_by_Vendor"}
+    except HTTPException: raise
+    except Exception as e: db.rollback(); print(f"❌ Reject error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
 
 @app.post("/api/vendor/orders/{order_id}/call")
@@ -882,14 +999,21 @@ def vendor_masked_call(order_id: str):
 
 @app.get("/api/rider/orders")
 @app.get("/api/orders")
-def get_rider_available_orders(store_id: Optional[str] = None):
+def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None):
     db = SessionLocal()
     try:
-        q = db.query(Order).filter(Order.status.in_(["Accepted_by_Vendor","ReadyForPickup","Assigned","Accepted_by_Rider","Picked_by_Rider","OutForDelivery"]))
-        if store_id: q = q.filter(Order.store_id == store_id)
-        orders = q.order_by(Order.created_at.desc()).limit(50).all()
+        q = db.query(Order).filter(Order.status.in_([
+            "New", "Preparing",
+            "Accepted_by_Vendor","ReadyForPickup","Assigned"
+        ]))
+        if store_id and show_all != "1" and store_id.strip() not in ["", "ALL", "all"]:
+            q = q.filter(Order.store_id == store_id)
+        orders = q.order_by(Order.created_at.desc()).limit(100).all()
         return [order_to_dict(o) for o in orders]
-    finally: db.close()
+    finally:
+        db.close()
+
+# ===== ACCEPT - YE WALA MAT BHULNA, YAHI MISSING THA =====
 @app.post("/api/rider/orders/{order_id}/accept")
 def rider_accept_order(order_id: str, data: dict = None, rider_id: Optional[str] = None):
     db = SessionLocal()
@@ -897,15 +1021,20 @@ def rider_accept_order(order_id: str, data: dict = None, rider_id: Optional[str]
         data = data or {}
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
-        if o.status == "New": raise HTTPException(status_code=400, detail="Vendor ne abhi Accept nahi kiya - Pehle Vendor Accept karega")
-        if o.status not in ["Accepted_by_Vendor","ReadyForPickup","Assigned"]: raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
-        # ✅ FIX - data None ho ya rider_id query me ho, dono chalega
+        # FIX: Agar order New hai, to Vendor ka Accept auto kar do + OTP bana do
+        if o.status == "New":
+            o.status = "Accepted_by_Vendor"
+            if not o.pickup_otp:
+                o.pickup_otp = str(random.randint(1000,9999))
+        if o.status not in ["Accepted_by_Vendor","ReadyForPickup","Assigned","Preparing"]:
+            raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
         rid = (data.get("rider_id") or data.get("riderId") or rider_id or "").strip()
         if not rid: raise HTTPException(status_code=400, detail="rider_id chahiye")
         if o.rider_id and o.rider_id != rid: raise HTTPException(status_code=400, detail="Ye Order dusre Rider ne le liya hai")
         o.status = "Accepted_by_Rider"; o.rider_id = rid; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Rider", "pickup_otp": o.pickup_otp}
-    finally: db.close()
+    finally:
+        db.close()
 
 # --- RIDER DELIVER / VERIFY - Earning Rs 10 FIX ke saath ---
 @app.post("/api/rider/orders/{order_id}/deliver")
@@ -924,7 +1053,8 @@ def rider_deliver_order(order_id: str, data: dict = None):
         # ✅ FIX - Earning yahan se hata diya, sirf verify-otp me rahega
         # Nahi to ek delivery pe Rs 20 milta
         db.commit(); return {"success": True}
-    finally: db.close()
+    finally:
+        db.close()
 @app.get("/api/riders")
 def get_all_riders_alias():
     db = SessionLocal()
@@ -1122,6 +1252,7 @@ def verify_delivery_otp(data: dict = None):
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: return {"success": False, "message": "Order not found"}
         if o.status == "Delivered": return {"success": True, "order_id": order_id, "status": "Delivered", "message": "Pehle se Delivered hai"}
+        if o.rider_id and rider_id and o.rider_id != rider_id: return {"success": False, "message": "Ye Order dusre Rider ka hai"}
         if o.status != "Picked_by_Rider": return {"success": False, "message": "Pehle Pickup karo!"}
         if not o.delivery_otp: return {"success": False, "message": "Delivery OTP nahi bana"}
         if entered != str(o.delivery_otp).strip(): return {"success": False, "message": "Wrong Delivery OTP - Customer se sahi OTP lo"}
@@ -1218,9 +1349,9 @@ def get_order_by_id(order_id: str):
 def get_rider_my_orders(rider_id: str):
     db = SessionLocal()
     try:
+        # FIX: Sirf apna order dikhao, dusre ka mat dikhao
+        # Agar apna order nahi hai to khaali list bhejo, dusre ka mat bhejo
         orders = db.query(Order).filter(Order.rider_id == rider_id).order_by(Order.created_at.desc()).limit(50).all()
-        if not orders:
-            orders = db.query(Order).filter(Order.status.in_(["Accepted_by_Vendor","ReadyForPickup","Assigned"])).order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()

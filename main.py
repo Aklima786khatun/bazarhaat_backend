@@ -11,7 +11,6 @@ from sqlalchemy.orm import sessionmaker, declarative_base
 import uvicorn
 import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials, storage
-
 IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist():
     return datetime.now(IST)

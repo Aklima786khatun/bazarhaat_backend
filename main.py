@@ -943,6 +943,7 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
+
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()
@@ -1336,6 +1337,54 @@ def get_rider_my_orders(rider_id: str):
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()
+@app.get("/api/admin/restore-products-from-orders")
+def restore_products_from_orders():
+    db = SessionLocal()
+    try:
+        # 1. Jo product abhi bache hai, unke naam nikal lo - taaki double na ho
+        existing = {p.name.strip().lower() for p in db.query(Product).all() if p.name}
+        
+        # 2. Saare orders se items nikalo
+        orders = db.query(Order).all()
+        restored = 0
+        skipped = 0
+        
+        for o in orders:
+            try:
+                items = json.loads(o.items) if o.items else []
+            except:
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("name") or "").strip()
+                if not name or name.lower() in existing:
+                    skipped += 1
+                    continue
+                # Ye product delete ho gaya tha, ab dobara banao
+                img = it.get("image") or it.get("imageUrl") or ""
+                price = float(it.get("price") or 0)
+                vendor = str(it.get("vendor_id") or it.get("vendorId") or "ANAMU7028")
+                store = str(it.get("store_id") or it.get("storeId") or "BH-ST-001")
+                category = str(it.get("category") or "General")
+                
+                new_p = Product(
+                    name=name, price=price,
+                    original_price=price,
+                    stock=100, image=img,
+                    category=category,
+                    vendor_id=vendor,
+                    description=f"Fresh {name} - Premium Quality from BazarHaat",
+                    store_id=store
+                )
+                db.add(new_p)
+                existing.add(name.lower())
+                restored += 1
+        db.commit()
+        return {"success": True, "restored": restored, "message": f"Ho gaya! {restored} products wapas aa gaye"}
+    finally:
+        db.close()
+
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

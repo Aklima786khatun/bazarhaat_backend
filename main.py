@@ -755,16 +755,12 @@ def get_vendor_products(vendor_id: str, store_id: Optional[str] = None):
     try:
         vendor_id = vendor_id.strip()
         if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
-        q = db.query(Product).filter(Product.vendor_id == vendor_id)
+        # FIX: Dono Vendor ka product ek saath dikhao - Naya + Purana
+        q = db.query(Product).filter(Product.vendor_id.in_([MAIN_VENDOR, OLD_VENDOR]))
         if store_id: q = q.filter(Product.store_id == store_id)
         p = q.order_by(Product.id.desc()).limit(1000).all()
-        if not p and vendor_id == MAIN_VENDOR:
-            q2 = db.query(Product).filter(Product.vendor_id == OLD_VENDOR)
-            if store_id: q2 = q2.filter(Product.store_id == store_id)
-            p = q2.order_by(Product.id.desc()).limit(1000).all()
         return [product_to_dict(x) for x in p]
     finally: db.close()
-
 @app.post("/api/vendor/products")
 @app.post("/vendor/add-product")
 async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str = Form(""), storeId: str = Form(""), name: str = Form(None), Product_Name: str = Form(None), price: float = Form(None), sell_price: float = Form(None), original_price: float = Form(0), discount: float = Form(0), discount_percent: float = Form(0), stock: int = Form(100), category: str = Form("General"), offer_text: str = Form(""), description: str = Form(""), image: UploadFile = File(None), image_file: UploadFile = File(None), file: UploadFile = File(None), image_url: str = Form(""), imageUrl: str = Form(""), image_url_text: str = Form(""), base64_image: str = Form(""), image_base64: str = Form("")):
@@ -968,6 +964,9 @@ def vendor_reject_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Reject error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
+
+
+
 
 @app.post("/api/vendor/orders/{order_id}/call")
 def vendor_masked_call(order_id: str):

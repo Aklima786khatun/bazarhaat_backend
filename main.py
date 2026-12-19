@@ -741,7 +741,11 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
 
         # Sirf usi Store ka product dikhao, dusre store ka mat dikhao
         q = db.query(Product).filter(Product.stock > 0)
-        if vendor_id: q = q.filter(Product.vendor_id == vendor_id)
+        if vendor_id:     
+            if vendor_id == MAIN_VENDOR or vendor_id == OLD_VENDOR:         
+                q = q.filter(Product.vendor_id.in_([MAIN_VENDOR, OLD_VENDOR]))    
+            else:         
+                q = q.filter(Product.vendor_id == vendor_id)
         if store_id: q = q.filter(Product.store_id == store_id)
         q = _cat_filter(q, category)
         result = [product_to_dict(p) for p in q.order_by(Product.id.desc()).limit(1000).all()]
@@ -757,7 +761,6 @@ def get_vendor_products(vendor_id: str, store_id: Optional[str] = None):
         if vendor_id == OLD_VENDOR: vendor_id = MAIN_VENDOR
         # FIX: Dono Vendor ka product ek saath dikhao - Naya + Purana
         q = db.query(Product).filter(Product.vendor_id.in_([MAIN_VENDOR, OLD_VENDOR]))
-        if store_id: q = q.filter(Product.store_id == store_id)
         p = q.order_by(Product.id.desc()).limit(1000).all()
         return [product_to_dict(x) for x in p]
     finally: db.close()
@@ -907,8 +910,8 @@ def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
         q = db.query(Order).filter(Order.vendor_id == vendor_id)
         if store_id: q = q.filter(Order.store_id == store_id)
         total_orders = q.count()
-        pc_q = db.query(Product).filter(Product.vendor_id == vendor_id)
-        if store_id: pc_q = pc_q.filter(Product.store_id == store_id)
+        # FIX: Product count me store_id filter HATA DIYA - Sab product ginno
+        pc_q = db.query(Product).filter(Product.vendor_id.in_([MAIN_VENDOR, OLD_VENDOR]))
         pc = pc_q.count()
         new_orders = q.filter(Order.status == "New").count()
         def _sum_with_store(status=None):
@@ -964,10 +967,6 @@ def vendor_reject_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Reject error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
-
-
-
 @app.post("/api/vendor/orders/{order_id}/call")
 def vendor_masked_call(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()

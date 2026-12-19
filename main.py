@@ -13,12 +13,12 @@ import firebase_admin
 from firebase_admin import auth as firebase_auth, credentials, storage
 IST = timezone(timedelta(hours=5, minutes=30))
 def now_ist():
-    return datetime.now(IST)
+    return datetime.now(timezone.utc)
 
 def _ist_iso(dt):
     if not dt: return ""
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=IST).isoformat()
+        return dt.replace(tzinfo=timezone.utc).astimezone(IST).isoformat()
     return dt.astimezone(IST).isoformat()
 
 def distance_km(lat1, lng1, lat2, lng2):
@@ -593,9 +593,10 @@ def place_order_generic(req: dict):
             if not it.get("vendor_id"): it["vendor_id"] = vendor_id
             if not it.get("store_id") and store_id: it["store_id"] = store_id; it["storeId"] = store_id
         earning = 10.0  # ✅ FIX
-        now_dt = datetime.now(IST)
-        created_at_str = now_dt.strftime("%d %b, %I:%M %p")
-        eta_str = (now_dt + timedelta(minutes=30)).strftime("%I:%M %p")
+        now_dt = datetime.now(timezone.utc)
+        now_ist_display = now_dt.astimezone(IST) # UTC ko IST me badlo
+        created_at_str = now_ist_display.strftime("%d %b, %I:%M %p")
+        eta_str = (now_ist_display + timedelta(minutes=30)).strftime("%I:%M %p")
         new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.get("house_no") or "", street=req.get("street") or "", landmark=req.get("landmark") or "", town=req.get("town") or "Hatidhura", pincode=req.get("pincode") or "783332", customer_lat=float(req.get("customer_lat") or req.get("lat") or 0), customer_lng=float(req.get("customer_lng") or req.get("lng") or 0), status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_items), payment_method="COD", total_items=len(fixed_items), created_at=now_dt, eta=eta_str)
         db.add(new_order); db.commit()
         return {"success": True, "id": order_id, "order_id": order_id, "delivery_otp": delivery_otp, "total": total, "vendor_id": vendor_id, "store_id": store_id, "created_at": created_at_str, "eta": eta_str}
@@ -738,28 +739,12 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
                     return q.filter(Product.category.ilike(f"%{category}%"))
             return q
 
-        # 1. Store + Category dono se
+        # Sirf usi Store ka product dikhao, dusre store ka mat dikhao
         q = db.query(Product).filter(Product.stock > 0)
         if vendor_id: q = q.filter(Product.vendor_id == vendor_id)
         if store_id: q = q.filter(Product.store_id == store_id)
         q = _cat_filter(q, category)
         result = [product_to_dict(p) for p in q.order_by(Product.id.desc()).limit(1000).all()]
-
-        # 2. Store hatake - Sirf Vendor + Category se
-        if not result and store_id:
-            print(f"Store {store_id} me {category} khali hai - Bina Store ke dikha raha hu")
-            q2 = db.query(Product).filter(Product.stock > 0)
-            if vendor_id: q2 = q2.filter(Product.vendor_id == vendor_id)
-            q2 = _cat_filter(q2, category)
-            result = [product_to_dict(p) for p in q2.order_by(Product.id.desc()).limit(1000).all()]
-
-        # 3. Ab Store BHI hataya - Lekin Category abhi bhi rahegi
-        if not result:
-            q3 = db.query(Product).filter(Product.stock > 0)
-            if vendor_id: q3 = q3.filter(Product.vendor_id == vendor_id)
-            q3 = _cat_filter(q3, category)
-            result = [product_to_dict(p) for p in q3.order_by(Product.id.desc()).limit(1000).all()]
-
         return result
     finally:
         db.close()
@@ -937,7 +922,7 @@ def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
             return sq.scalar() or 0
         total_income = _sum_with_store()
         delivered_income = _sum_with_store("Delivered")
-        today_start = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
+        today_start = (datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None))
         today_orders = q.filter(Order.created_at >= today_start).count()
         today_income_q = db.query(func.coalesce(func.sum(Order.amount), 0)).filter(Order.vendor_id == vendor_id, Order.created_at >= today_start)
         if store_id: today_income_q = today_income_q.filter(Order.store_id == store_id)
@@ -959,7 +944,6 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()

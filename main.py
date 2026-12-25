@@ -740,7 +740,7 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
             return q
 
         # Sirf usi Store ka product dikhao, dusre store ka mat dikhao
-        q = db.query(Product).filter(Product.stock > 0)
+        q = db.query(Product)
         if vendor_id:     
             if vendor_id == MAIN_VENDOR or vendor_id == OLD_VENDOR:         
                 q = q.filter(Product.vendor_id.in_([MAIN_VENDOR, OLD_VENDOR]))    
@@ -943,6 +943,9 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
+
+
+
 
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):

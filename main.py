@@ -420,7 +420,6 @@ def firebase_verify_rider(req: FirebaseVerifyRequest):
             return {"success": True, "rider_id": rider.id, "isNewUser": True, "profileExists": False}
         return {"success": True, "rider_id": rider.id, "isNewUser": False, "profileExists": bool(rider.name and rider.bike_number), "is_verified": rider.is_verified}
     finally: db.close()
-
 @app.get("/api/rider/profile/{rider_id}")
 def get_rider_profile(rider_id: str):
     db = SessionLocal()
@@ -430,7 +429,7 @@ def get_rider_profile(rider_id: str):
         if not rider: rider = db.query(Rider).filter(Rider.phone == clean).first()
         if not rider: rider = db.query(Rider).filter(Rider.phone == rider_id).first()
         if not rider: return {"not_found": True, "is_verified": False}
-        return {"rider_id": rider.id, "phone": rider.phone, "name": rider.name, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "earning": float(rider.earning or 0), "total_deliveries": int(rider.total_deliveries or 0), "rating": float(rider.rating or 4.8), "vehicle": rider.vehicle or "", "upi": rider.upi or "", "bank_account": rider.bank_account or "", "ifsc": rider.ifsc or "", "photo_url": rider.photo_url or "", "current_lat": rider.current_lat or 0, "current_lng": rider.current_lng or 0}
+        return {"rider_id": rider.id, "id": rider.id, "phone": rider.phone, "name": rider.name, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "earning": float(rider.earning or 0), "total_deliveries": int(rider.total_deliveries or 0), "rating": float(rider.rating or 4.8), "vehicle": rider.vehicle or "", "upi": rider.upi or "", "bank_account": rider.bank_account or "", "ifsc": rider.ifsc or "", "photo_url": rider.photo_url or "", "rc_url": rider.rc_url or "", "license_url": rider.license_url or "", "aadhaar_url": rider.aadhaar_url or "", "current_lat": rider.current_lat or 0, "current_lng": rider.current_lng or 0}
     finally: db.close()
 
 @app.post("/api/customer/register")
@@ -900,7 +899,6 @@ def get_vendor_orders(vendor_id: str, store_id: Optional[str] = None):
         if not orders and vendor_id == MAIN_VENDOR and not store_id: orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
     finally: db.close()
-
 @app.get("/api/vendor/stats/{vendor_id}")
 def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
     vendor_id = vendor_id.strip()
@@ -1387,7 +1385,36 @@ def restore_products_from_orders():
         return {"success": True, "restored": restored, "message": f"Ho gaya! {restored} products wapas aa gaye"}
     finally:
         db.close()
+# ===== APP JO MANGTA HAI, WO API - BACKEND FAIL FIX =====
+@app.post("/api/rider/deliver")
+@app.post("/api/rider/complete-order")
+def rider_deliver_alias(data: dict = None):
+    data = data or {}
+    order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+    if not order_id:
+        return {"success": False, "message": "order_id chahiye"}
+    try:
+        return rider_deliver_order(order_id, data)
+    except HTTPException as e:
+        return {"success": False, "message": e.detail}
 
+@app.post("/api/rider/collect-cash")
+@app.post("/api/rider/collect")
+def rider_collect_cash(data: dict = None):
+    data = data or {}
+    order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+    db = SessionLocal()
+    try:
+        o = db.query(Order).filter(Order.id == order_id).first()
+        if not o:
+            return {"success": False, "message": "Order not found"}
+        return {"success": True, "order_id": order_id, "amount": data.get("amount") or o.amount}
+    finally:
+        db.close()
+
+@app.post("/api/rider/status")
+def rider_status(data: dict = None):
+    return {"success": True}
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

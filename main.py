@@ -954,7 +954,6 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()
@@ -1468,6 +1467,122 @@ def rider_collect_cash(data: dict = None):
 @app.post("/api/rider/status")
 def rider_status(data: dict = None):
     return {"success": True}
+
+# ===== ADMIN CONTROL ROOM =====
+CONTROL_DEFAULTS = {
+    "isUserAppLive": "true",
+    "isVendorAppLive": "true",
+    "isRiderAppLive": "true",
+    "isMainWebsiteLive": "true",
+    "isOrderTakingLive": "true",
+    "commissionPerOrder": "15",
+    "deliveryCharge": "20",
+    "riderEarningPerOrder": "10",
+    "minOrderAmount": "0",
+    "closedMessage": "Abhi BazarHaat band hai. Thodi der baad aao.",
+}
+
+def get_control(db):
+    rows = db.query(Setting).all()
+    d = {r.key: r.value for r in rows}
+    out = {}
+    for k, v in CONTROL_DEFAULTS.items():
+        out[k] = d.get(k, v)
+    for k, v in d.items():
+        if k.startswith("store_"):
+            out[k] = v
+    return out
+
+def control_bool(db, key):
+    row = db.query(Setting).filter(Setting.key == key).first()
+    if not row:
+        return CONTROL_DEFAULTS.get(key, "true") == "true"
+    return row.value == "true"
+
+@app.get("/api/admin/control")
+@app.get("/api/control")
+def admin_control_get():
+    db = SessionLocal()
+    try:
+        c = get_control(db)
+        return {
+            "isUserAppLive": c["isUserAppLive"] == "true",
+            "isVendorAppLive": c["isVendorAppLive"] == "true",
+            "isRiderAppLive": c["isRiderAppLive"] == "true",
+            "isMainWebsiteLive": c["isMainWebsiteLive"] == "true",
+            "isOrderTakingLive": c["isOrderTakingLive"] == "true",
+            "commissionPerOrder": int(float(c["commissionPerOrder"])),
+            "deliveryCharge": int(float(c["deliveryCharge"])),
+            "riderEarningPerOrder": int(float(c["riderEarningPerOrder"])),
+            "minOrderAmount": int(float(c["minOrderAmount"])),
+            "closedMessage": c["closedMessage"],
+            "stores": {sid: c.get(f"store_{sid}", "true") == "true" for sid in FIXED_STORES},
+        }
+    finally: db.close()
+
+@app.post("/api/admin/control")
+def admin_control_set(data: dict = None):
+    data = data or {}
+    db = SessionLocal()
+    try:
+        for k, v in data.items():
+            if k == "stores" and isinstance(v, dict):
+                for sid, on in v.items():
+                    key = f"store_{sid}"
+                    val = "true" if on in [True, "true", 1, "1"] else "false"
+                    row = db.query(Setting).filter(Setting.key == key).first()
+                    if row: row.value = val
+                    else: db.add(Setting(key=key, value=val))
+                continue
+            if k not in CONTROL_DEFAULTS:
+                continue
+            if isinstance(v, bool):
+                val = "true" if v else "false"
+            else:
+                val = str(v)
+            row = db.query(Setting).filter(Setting.key == k).first()
+            if row: row.value = val
+            else: db.add(Setting(key=k, value=val))
+        db.commit()
+        return {"success": True, "control": admin_control_get()}
+    finally: db.close()
+
+# Vendor approve / reject / block - Admin se
+@app.post("/api/admin/vendor/{vendor_id}/approve")
+def admin_vendor_approve(vendor_id: str):
+    db = SessionLocal()
+    try:
+        v = db.query(Vendor).filter(Vendor.id == vendor_id.strip().upper()).first()
+        if not v: raise HTTPException(status_code=404, detail="Vendor not found")
+        v.status = "approved"; v.isOnline = True; v.isActive = True; db.commit()
+        return {"success": True, "vendor_id": v.id, "status": "approved"}
+    finally: db.close()
+
+@app.post("/api/admin/vendor/{vendor_id}/reject")
+@app.post("/api/admin/vendor/{vendor_id}/block")
+def admin_vendor_block(vendor_id: str):
+    db = SessionLocal()
+    try:
+        v = db.query(Vendor).filter(Vendor.id == vendor_id.strip().upper()).first()
+        if not v: raise HTTPException(status_code=404, detail="Vendor not found")
+        v.status = "blocked"; v.isOnline = False; v.isActive = False; db.commit()
+        return {"success": True, "vendor_id": v.id, "status": "blocked"}
+    finally: db.close()
+
+# Dukaan ON / OFF - Admin se
+@app.post("/api/admin/store/{store_id}/on")
+@app.post("/api/admin/store/{store_id}/off")
+def admin_store_on_off(store_id: str, request: Request):
+    on = request.url.path.endswith("/on")
+    db = SessionLocal()
+    try:
+        key = f"store_{store_id}"
+        row = db.query(Setting).filter(Setting.key == key).first()
+        if row: row.value = "true" if on else "false"
+        else: db.add(Setting(key=key, value="true" if on else "false"))
+        db.commit()
+        return {"success": True, "store_id": store_id, "is_live": on}
+    finally: db.close()
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__ == "__main__":
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

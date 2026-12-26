@@ -981,16 +981,29 @@ def vendor_masked_call(order_id: str):
 
 @app.get("/api/rider/orders")
 @app.get("/api/orders")
-def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None):
+def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None, rider_id: Optional[str] = None):
     db = SessionLocal()
     try:
         q = db.query(Order).filter(Order.status.in_([
             "New", "Preparing",
-            "Accepted_by_Vendor","ReadyForPickup","Assigned"
+            "Accepted_by_Vendor", "ReadyForPickup", "Assigned"
         ]))
         if store_id and show_all != "1" and store_id.strip() not in ["", "ALL", "all"]:
             q = q.filter(Order.store_id == store_id)
         orders = q.order_by(Order.created_at.desc().nullslast()).limit(100).all()
+
+        # FIX: Rider ke apne Accept / Pickup wale order bhi jodo
+        # Nahi to Accept karte hi order gayab ho jata tha
+        if rider_id:
+            my_orders = db.query(Order).filter(
+                Order.rider_id == rider_id,
+                Order.status.in_(["Accepted_by_Rider", "Picked_by_Rider"])
+            ).order_by(Order.created_at.desc().nullslast()).all()
+            seen = {o.id for o in orders}
+            for o in my_orders:
+                if o.id not in seen:
+                    orders.insert(0, o)
+
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()

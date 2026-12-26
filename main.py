@@ -833,6 +833,9 @@ def delete_vendor_product(pid: int):
         db.delete(p); db.commit(); return {"success": True, "deleted": pid}
     finally: db.close()
 
+
+
+
 @app.get("/api/admin/fix-images")
 def fix_all_images():
     db = SessionLocal()
@@ -941,10 +944,6 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
-
-
-
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()
@@ -991,7 +990,7 @@ def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optiona
         ]))
         if store_id and show_all != "1" and store_id.strip() not in ["", "ALL", "all"]:
             q = q.filter(Order.store_id == store_id)
-        orders = q.order_by(Order.created_at.desc()).limit(100).all()
+        orders = q.order_by(Order.created_at.desc().nullslast()).limit(100).all()
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()
@@ -1306,14 +1305,15 @@ def remove_sabzi_image():
             if changed: o.items = json.dumps(items); fixed_orders += 1
         db.commit(); return {"success": True, "message": f"Ho gaya Bhai! {fixed} Product + {fixed_orders} Order se Sabzi wali photo hat gayi", "fixed": fixed, "fixed_orders": fixed_orders}
     finally: db.close()
+@app.get("/api/customer/my-orders/{phone}")
 @app.get("/api/customer/orders/{phone}")
 def get_customer_orders(phone: str):
     db = SessionLocal()
     try:
         clean = clean_phone(phone)
-        orders = db.query(Order).filter(Order.customer_phone == clean).order_by(Order.created_at.desc()).limit(50).all()
+        orders = db.query(Order).filter(Order.customer_phone == clean).order_by(Order.created_at.desc()).limit(100).all()
         if not orders:
-            orders = db.query(Order).filter(Order.phone == clean).order_by(Order.created_at.desc()).limit(50).all()
+            orders = db.query(Order).filter(Order.phone == clean).order_by(Order.created_at.desc()).limit(100).all()
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()

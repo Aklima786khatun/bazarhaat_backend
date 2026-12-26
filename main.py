@@ -944,6 +944,7 @@ def vendor_accept_order(order_id: str):
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
+
 @app.post("/api/vendor/orders/{order_id}/status")
 def vendor_update_status(order_id: str, data: dict):
     db = SessionLocal()

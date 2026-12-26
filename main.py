@@ -404,7 +404,6 @@ def firebase_verify_customer(req: FirebaseVerifyRequest):
             return {"success": True, "isNewUser": True, "customer": {"id": c.id, "phone": c.phone, "name": c.name}}
         return {"success": True, "isNewUser": False, "customer": {"id": c.id, "phone": c.phone, "name": c.name, "town": c.town, "address": c.address or "", "house_no": c.house_no or "", "street": c.street or "", "landmark": c.landmark or "", "house_color": c.house_color or "", "lat": c.lat or 0, "lng": c.lng or 0, "pincode": c.pincode or "783332", "profile_photo": c.profile_photo or ""}}
     finally: db.close()
-
 @app.post("/api/rider/auth/firebase-verify")
 def firebase_verify_rider(req: FirebaseVerifyRequest):
     db = SessionLocal()
@@ -434,7 +433,6 @@ def get_rider_profile(rider_id: str):
         if not rider: return {"not_found": True, "is_verified": False}
         return {"rider_id": rider.id, "id": rider.id, "phone": rider.phone, "name": rider.name, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "earning": float(rider.earning or 0), "total_deliveries": int(rider.total_deliveries or 0), "rating": float(rider.rating or 4.8), "vehicle": rider.vehicle or "", "upi": rider.upi or "", "bank_account": rider.bank_account or "", "ifsc": rider.ifsc or "", "photo_url": rider.photo_url or "", "rc_url": rider.rc_url or "", "license_url": rider.license_url or "", "aadhaar_url": rider.aadhaar_url or "", "current_lat": rider.current_lat or 0, "current_lng": rider.current_lng or 0}
     finally: db.close()
-
 @app.post("/api/customer/register")
 def register_customer(req: CustomerRegisterRequest):
     phone = clean_phone(req.phone)
@@ -452,7 +450,6 @@ def register_customer(req: CustomerRegisterRequest):
         db.add(new_customer); db.commit(); db.refresh(new_customer)
         return {"success": True, "customer": {"id": new_customer.id, "phone": new_customer.phone, "name": new_customer.name, "town": new_customer.town, "pincode": new_customer.pincode, "address": new_customer.address}}
     finally: db.close()
-
 @app.post("/api/customer/place-order")
 def customer_place_order(req: PlaceOrderRequest):
     phone = clean_phone(req.phone or req.customerPhone or "")
@@ -531,10 +528,8 @@ def customer_place_order(req: PlaceOrderRequest):
         db.add(new_order); db.commit()
         return {"success": True, "id": order_id, "order_id": order_id, "vendor_id": vendor_id, "store_id": store_id, "customer": real_name, "address": full_address, "delivery_otp": delivery_otp}
     finally: db.close()
-
 @app.post("/api/customer/order")
 def customer_place_order_alias(req: PlaceOrderRequest): return customer_place_order(req)
-
 @app.post("/api/orders")
 def place_order_generic(req: dict):
     db = SessionLocal()
@@ -606,7 +601,6 @@ def place_order_generic(req: dict):
     except Exception as e:
         db.rollback(); print(f"❌ /api/orders Error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.get("/api/rider/location/{order_id}")
 def get_rider_location(order_id: str):
     db = SessionLocal()
@@ -615,7 +609,6 @@ def get_rider_location(order_id: str):
         if not loc: return {"found": False, "order_id": order_id}
         return {"found": True, "order_id": loc.order_id, "rider_id": loc.rider_id, "lat": loc.lat, "lng": loc.lng, "updated_at": _ist_iso(loc.updated_at)}
     finally: db.close()
-
 @app.post("/api/rider/location/update")
 def update_rider_location(data: dict):
     db = SessionLocal()
@@ -626,7 +619,6 @@ def update_rider_location(data: dict):
         db.add(RiderLocation(order_id=order_id, rider_id=rider_id, lat=lat, lng=lng, updated_at=now_ist()))
         db.commit(); return {"success": True}
     finally: db.close()
-
 @app.get("/api/vendors")
 def get_vendors():
     db = SessionLocal()
@@ -634,7 +626,6 @@ def get_vendors():
         vs = db.query(Vendor).filter(Vendor.status == "approved").all()
         return [{"id": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "store_id": v.store_id or "", "storeId": v.store_id or "", "lat": v.lat or 0, "lng": v.lng or 0} for v in vs]
     finally: db.close()
-
 @app.post("/api/vendor/register")
 def vendor_register(req: VendorRegisterRequest):
     db = SessionLocal()
@@ -673,7 +664,6 @@ def vendor_register(req: VendorRegisterRequest):
     except HTTPException as he: raise he
     except Exception as e: db.rollback(); print(f"❌ Vendor register error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.post("/api/vendor/login")
 def vendor_login(req: VendorLoginRequest):
     db = SessionLocal()
@@ -689,7 +679,6 @@ def vendor_login(req: VendorLoginRequest):
         if not store_ids and v.store_id: store_ids = [v.store_id]
         return {"success": True, "vendorId": v.id, "vendor_id": v.id, "userId": v.id, "vendor": {"userId": v.id, "vendorId": v.id, "ownerName": v.owner, "owner": v.owner, "name": v.name, "phone": v.phone, "mobile": v.phone, "city": v.city, "address": v.address, "status": v.status}, "store": {"id": v.store_id or "", "storeId": v.store_id or "", "name": v.name, "address": v.address}, "storeIds": store_ids, "store_ids": store_ids, "status": v.status}
     finally: db.close()
-
 @app.get("/api/vendor/reset-password/{vendor_id}/{new_password}")
 def vendor_reset_password(vendor_id: str, new_password: str):
     db = SessionLocal()
@@ -699,7 +688,6 @@ def vendor_reset_password(vendor_id: str, new_password: str):
         v.password = new_password.strip(); db.commit()
         return {"success": True, "vendorId": v.id, "message": f"Password Reset ho gaya - Ab {new_password} se Login karo"}
     finally: db.close()
-
 @app.get("/api/vendor/profile/{vendor_id}")
 def vendor_profile(vendor_id: str):
     vendor_id = vendor_id.strip(); db = SessionLocal()
@@ -710,7 +698,6 @@ def vendor_profile(vendor_id: str):
         except: store_ids = []
         return {"id": v.id, "vendorId": v.id, "name": v.name, "owner": v.owner, "phone": v.phone, "city": v.city, "address": v.address, "status": v.status, "categories": v.categories, "isOnline": v.isOnline, "isActive": v.isActive, "store_id": v.store_id or "", "storeId": v.store_id or "", "storeIds": store_ids, "lat": v.lat or 0, "lng": v.lng or 0}
     finally: db.close()
-
 @app.post("/api/vendor/approve/{vendor_id}")
 @app.get("/api/vendor/approve/{vendor_id}")
 def vendor_approve(vendor_id: str):
@@ -754,7 +741,6 @@ def get_products(category: Optional[str] = None, vendor_id: Optional[str] = None
         return result
     finally:
         db.close()
-
 @app.get("/api/vendor/products/{vendor_id}")
 def get_vendor_products(vendor_id: str, store_id: Optional[str] = None):
     db = SessionLocal()
@@ -837,7 +823,6 @@ async def vendor_add_product(vendor_id: str = Form("ANAMU7028"), store_id: str =
     except Exception as e:
         db.rollback(); import traceback; traceback.print_exc(); print(f"❌ Add product error: {e}"); raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
-
 @app.delete("/api/vendor/products/{pid}")
 def delete_vendor_product(pid: int):
     db = SessionLocal()
@@ -988,7 +973,6 @@ def vendor_masked_call(order_id: str):
         masked = real_phone[:5] + "XXXXX" if len(real_phone) >= 10 else real_phone
         return {"success": True, "order_id": order_id, "maskedNumber": masked, "message": "Call connecting..."}
     finally: db.close()
-
 @app.get("/api/rider/orders")
 @app.get("/api/orders")
 def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None, rider_id: Optional[str] = None):
@@ -1024,7 +1008,6 @@ def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optiona
         return [order_to_dict(o) for o in orders]
     finally:
         db.close()
-
 # ===== ACCEPT - YE WALA MAT BHULNA, YAHI MISSING THA =====
 @app.post("/api/rider/orders/{order_id}/accept")
 def rider_accept_order(order_id: str, data: dict = None, rider_id: Optional[str] = None):
@@ -1110,7 +1093,6 @@ def get_all_riders_alias():
         rs = db.query(Rider).all()
         return [{"id": r.id, "name": r.name, "phone": r.phone, "is_verified": r.is_verified, "bike_number": r.bike_number, "earning": r.earning, "photo_url": r.photo_url or "", "current_lat": r.current_lat or 0, "current_lng": r.current_lng or 0} for r in rs]
     finally: db.close()
-
 @app.get("/api/rider/all")
 def get_rider_all(): return get_all_riders_alias()
 @app.get("/api/admin/riders")
@@ -1124,7 +1106,6 @@ def admin_verify_rider_by_id(rider_id: str):
         if not r: raise HTTPException(status_code=404, detail="Rider not found")
         r.is_verified = True; db.commit(); return {"success": True, "rider_id": rider_id, "is_verified": True}
     finally: db.close()
-
 @app.post("/api/rider/verify/{rider_id}")
 def rider_verify_path(rider_id: str):
     db = SessionLocal()
@@ -1134,7 +1115,6 @@ def rider_verify_path(rider_id: str):
         if not r: raise HTTPException(status_code=404, detail="Rider not found")
         r.is_verified = True; db.commit(); return {"success": True, "rider_id": r.id, "is_verified": True}
     finally: db.close()
-
 @app.post("/api/riders/{rider_id}/verify")
 def riders_verify_alias(rider_id: str): return rider_verify_path(rider_id)
 
@@ -1149,7 +1129,6 @@ def admin_approve_rider(req: ApproveRiderRequest):
         if not r: raise HTTPException(status_code=404, detail="Rider not found")
         r.is_verified = True; db.commit(); return {"success": True, "rider_id": fid, "is_verified": True}
     finally: db.close()
-
 @app.post("/api/rider/approve")
 def rider_approve_body(req: ApproveRiderRequest): return admin_approve_rider(req)
 
@@ -1582,6 +1561,19 @@ def admin_store_on_off(store_id: str, request: Request):
         else: db.add(Setting(key=key, value="true" if on else "false"))
         db.commit()
         return {"success": True, "store_id": store_id, "is_live": on}
+    finally: db.close()
+
+@app.post("/api/admin/clear-test-orders")
+def clear_test_orders(data: dict = None):
+    data = data or {}
+    if data.get("confirm") != "DELETE-TEST":
+        return {"success": False, "message": "confirm = DELETE-TEST bhejo"}
+    db = SessionLocal()
+    try:
+        today = datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+        n = db.query(Order).filter(Order.created_at < today).delete()
+        db.commit()
+        return {"success": True, "deleted": n, "message": f"{n} purane test order delete ho gaye"}
     finally: db.close()
 app.mount("/uploads", StaticFiles(directory=UPLOAD_BASE), name="uploads")
 if __name__ == "__main__":

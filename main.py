@@ -455,6 +455,15 @@ def customer_place_order(req: PlaceOrderRequest):
     phone = clean_phone(req.phone or req.customerPhone or "")
     db = SessionLocal()
     try:
+        # FIX 1: Admin ne Customer App ya Order band kiya hai to order mat lo
+        if not control_bool(db, "isUserAppLive") or not control_bool(db, "isOrderTakingLive"):
+            raise HTTPException(status_code=403, detail="Abhi BazarHaat band hai. Thodi der baad aao.")
+
+        if len(phone) != 10:
+            raise HTTPException(status_code=400, detail="Sahi 10 digit mobile number chahiye")
+        if not req.cart:
+            raise HTTPException(status_code=400, detail="Cart khaali hai, pehle saaman chuno")
+
         customer = db.query(Customer).filter(Customer.phone == phone).first()
         if not customer:
             cust_name = req.customerName or req.customer_name or req.name or "Customer"
@@ -476,11 +485,8 @@ def customer_place_order(req: PlaceOrderRequest):
             v = db.query(Vendor).filter(Vendor.id == vendor_id).first()
             if v and v.store_id: store_id = v.store_id
 
-        # ===== FIX: store_id khaali ho to town / pincode / lat-lng se nikal lo =====
         if not store_id:
             town_lower = (req.town or "").lower().strip()
-            # FIX: Town khaali hai to town se match mat karo, seedha pincode pe jao
-            # Nahi to "" in "Hatidhura" = True ho ke hamesha Hatidhura pakad lega
             if town_lower:
                 for sid, s in FIXED_STORES.items():
                     if s["name"].lower() in town_lower or town_lower in s["name"].lower():
@@ -507,7 +513,11 @@ def customer_place_order(req: PlaceOrderRequest):
             if not store_id:
                 store_id = "BH-ST-001"
 
-        # Vendor bhi store se lo
+        # FIX 2: Admin ne ye wali dukaan band ki hai to is dukaan ka order mat lo
+        if not control_bool(db, f"store_{store_id}"):
+            store_name = FIXED_STORES.get(store_id, {}).get("name", store_id)
+            raise HTTPException(status_code=403, detail=f"{store_name} dukaan abhi band hai. Dusri dukaan se order karo.")
+
         if store_id in FIXED_STORES:
             vendor_id = FIXED_STORES[store_id].get("vendorId", vendor_id)
 
@@ -523,10 +533,16 @@ def customer_place_order(req: PlaceOrderRequest):
         for it in fixed_cart:
             if not it.get("vendor_id"): it["vendor_id"] = vendor_id; it["vendorId"] = vendor_id
             if not it.get("store_id") and store_id: it["store_id"] = store_id; it["storeId"] = store_id
-        earning = 10.0  # ✅ FIX - Pehle total*0.10 tha
+        earning = 10.0
         new_order = Order(id=order_id, otp=delivery_otp, delivery_otp=delivery_otp, pickup_otp="", store_qr=f"STORE-{order_id}", amount=total, customer=real_name, customer_phone=phone, phone=phone, address=full_address, house_no=req.house_no or customer.house_no or "", street=req.street or customer.street or "", landmark=req.landmark or customer.landmark or "", house_color=req.house_color or customer.house_color or "", town=town, pincode=pincode, customer_lat=req.customer_lat or req.lat or customer.lat or 0, customer_lng=req.customer_lng or req.lng or customer.lng or 0, status="New", earning=earning, vendor_id=vendor_id, store_id=store_id, items=json.dumps(fixed_cart), payment_method=req.payment_id or "COD", total_items=len(fixed_cart))
         db.add(new_order); db.commit()
         return {"success": True, "id": order_id, "order_id": order_id, "vendor_id": vendor_id, "store_id": store_id, "customer": real_name, "address": full_address, "delivery_otp": delivery_otp}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print(f"❌ Place order error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
     finally: db.close()
 @app.post("/api/customer/order")
 def customer_place_order_alias(req: PlaceOrderRequest): return customer_place_order(req)
@@ -928,13 +944,32 @@ def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
 def vendor_accept_order(order_id: str):
     order_id = order_id.strip(); db = SessionLocal()
     try:
+        # FIX 1: Admin ne Vendor App band kiya hai to Accept nahi hoga
+        if not control_bool(db, "isVendorAppLive"):
+            raise HTTPException(status_code=403, detail="Vendor App Admin ne band kar diya hai")
+
         o = db.query(Order).filter(Order.id == order_id).first()
         if not o: raise HTTPException(status_code=404, detail="Order not found")
+
+        # FIX 2: Admin ne ye dukaan band ki hai to is dukaan ka order Accept nahi hoga
+        if o.store_id and not control_bool(db, f"store_{o.store_id}"):
+            store_name = FIXED_STORES.get(o.store_id, {}).get("name", o.store_id)
+            raise HTTPException(status_code=403, detail=f"{store_name} dukaan abhi band hai")
+
         if o.status in ["Rejected_by_Vendor", "Cancelled", "Delivered"]:
             raise HTTPException(status_code=400, detail=f"Order {o.status} hai - Accept nahi ho sakta")
-        if o.status in ["Accepted_by_Vendor", "ReadyForPickup", "Accepted_by_Rider", "Picked_by_Rider", "OutForDelivery", "Delivered"] and o.pickup_otp:
+
+        # Pehle se Accept hai to wahi OTP wapas do, naya mat banao
+        if o.status in ["Accepted_by_Vendor", "ReadyForPickup", "Accepted_by_Rider", "Picked_by_Rider", "OutForDelivery"] and o.pickup_otp:
             return {"success": True, "order_id": order_id, "status": o.status, "pickup_otp": o.pickup_otp}
-        pickup_otp = str(random.randint(1000,9999)); o.status = "Accepted_by_Vendor"; o.pickup_otp = pickup_otp; db.commit()
+
+        # FIX 3: Sirf New / Preparing wala order hi Accept hoga
+        if o.status not in ["New", "Preparing"]:
+            raise HTTPException(status_code=400, detail=f"Order ab {o.status} hai - Accept nahi ho sakta")
+
+        # OTP pehle se bana hai to wahi rakho, rider ko purana wala pata hoga
+        pickup_otp = o.pickup_otp or str(random.randint(1000,9999))
+        o.status = "Accepted_by_Vendor"; o.pickup_otp = pickup_otp; db.commit()
         return {"success": True, "order_id": order_id, "status": "Accepted_by_Vendor", "pickup_otp": pickup_otp, "message": f"Rider ko bhej diya - Pickup OTP {pickup_otp}"}
     except HTTPException: raise
     except Exception as e: db.rollback(); print(f"❌ Accept error: {e}"); raise HTTPException(status_code=500, detail=str(e))
@@ -978,21 +1013,34 @@ def vendor_masked_call(order_id: str):
 def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None, rider_id: Optional[str] = None):
     db = SessionLocal()
     try:
-        # WEEKLY FIX: Monday se Sunday tak hi dikhao
-        # Monday = 0, Sunday = 6
+        # FIX 1: Admin ne Rider App band kiya hai to ek bhi order mat dikhao
+        if not control_bool(db, "isRiderAppLive"):
+            return []
+
         now_ist_time = datetime.now(IST)
         monday_ist = now_ist_time - timedelta(days=now_ist_time.weekday())
         monday_start = monday_ist.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
 
+        # FIX 2: "New" aur "Preparing" hata diya
+        # Vendor ne Accept kiya, tabhi rider ko order dikhega
         q = db.query(Order).filter(
-            Order.status.in_(["New","Preparing","Accepted_by_Vendor","ReadyForPickup","Assigned"]),
+            Order.status.in_(["Accepted_by_Vendor", "ReadyForPickup", "Assigned"]),
             Order.created_at >= monday_start
         )
         if store_id and show_all != "1" and store_id.strip() not in ["", "ALL", "all"]:
             q = q.filter(Order.store_id == store_id)
         orders = q.order_by(Order.created_at.desc().nullslast()).limit(100).all()
+
+        # FIX 3: Dusre rider ko mila order mujhe mat dikhao
+        if rider_id:
+            orders = [o for o in orders if not o.rider_id or o.rider_id == rider_id]
+
         if rider_id:
             orders = [o for o in orders if rider_id not in (getattr(o, "rejected_by", "") or "").split(",")]
+
+        # FIX 4: Admin ne jo dukaan band ki hai, us dukaan ka order mat dikhao
+        orders = [o for o in orders if not o.store_id or control_bool(db, f"store_{o.store_id}")]
+
         if rider_id:
             my_orders = db.query(Order).filter(
                 Order.rider_id == rider_id,

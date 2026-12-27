@@ -1269,25 +1269,87 @@ def request_payout(data: dict = None):
     finally: db.close()
 
 @app.post("/api/rider/register")
-async def register_rider(rider_id: str = Form(...), name: str = Form(...), phone: str = Form(...), bike_number: str = Form(...), photo: UploadFile = File(None), rc: UploadFile = File(None), license: UploadFile = File(None), aadhaar: UploadFile = File(None)):
+async def register_rider(request: Request):
     db = SessionLocal()
     try:
-        clean = clean_phone(phone)
+        form = await request.form()
+        def f(*keys):
+            for k in keys:
+                v = form.get(k)
+                if v is not None and not hasattr(v, "filename"):
+                    s = str(v).strip()
+                    if s and s != "null":
+                        return s
+            return ""
+        def file_of(*keys):
+            for k in keys:
+                v = form.get(k)
+                if v is not None and hasattr(v, "filename") and v.filename:
+                    return v
+            return None
+
+        phone = clean_phone(f("phone", "mobile", "phone_number"))
+        rider_id = f("rider_id", "riderId", "user_id", "userId", "id").upper()
+        if not rider_id and phone:
+            rider_id = f"RIDER-{phone}"
+        name = f("name", "rider_name", "full_name")
+        bike = f("bike_number", "bikeNumber", "vehicle_number", "vehicle", "rc_number")
+
+        if len(phone) != 10:
+            raise HTTPException(status_code=400, detail="Sahi 10 digit mobile number dalo")
+        if not name:
+            raise HTTPException(status_code=400, detail="Naam dalo")
+
+        # FIX 1: ID se nahi mila to phone se dekho, duplicate crash nahi hoga
         rider = db.query(Rider).filter(Rider.id == rider_id).first()
         if not rider:
-            rider = Rider(id=rider_id, name=name, phone=clean, vehicle=bike_number, bike_number=bike_number, earning=0, is_verified=False); db.add(rider)
-        else: rider.name = name; rider.phone = clean; rider.vehicle = bike_number; rider.bike_number = bike_number
-        def up(f, prefix):
-            if not f or not f.filename: return ""
-            fname = f"{prefix}_{rider_id}_{uuid.uuid4().hex[:6]}_{os.path.basename(f.filename).replace(' ','_')}"
-            return upload_to_firebase(f.file, fname, folder="bazarhaat_riders")
-        if photo and photo.filename: rider.photo_url = up(photo, "photo")
-        if rc and rc.filename: rider.rc_url = up(rc, "rc")
-        if license and license.filename: rider.license_url = up(license, "license")
-        if aadhaar and aadhaar.filename: rider.aadhaar_url = up(aadhaar, "aadhaar")
+            rider = db.query(Rider).filter(Rider.phone == phone).first()
+        if not rider:
+            rider = Rider(id=rider_id, phone=phone, earning=0, is_verified=False)
+            db.add(rider)
+
+        rider.name = name
+        rider.phone = phone
+        if bike:
+            rider.vehicle = bike
+            rider.bike_number = bike
+        if f("bank_account", "account_number"):
+            rider.bank_account = f("bank_account", "account_number")
+        if f("ifsc", "ifsc_code"):
+            rider.ifsc = f("ifsc", "ifsc_code")
+        if f("upi", "upi_id"):
+            rider.upi = f("upi", "upi_id")
+
+        # FIX 2: Photo fail ho to register mat roko
+        def up(file, prefix):
+            try:
+                fname = f"{prefix}_{rider.id}_{uuid.uuid4().hex[:6]}_{os.path.basename(file.filename).replace(' ','_')}"
+                return upload_to_firebase(file.file, fname, folder="bazarhaat_riders")
+            except Exception as e:
+                print(f"⚠️ Rider photo upload fail {prefix}: {e}")
+                return ""
+        photo = file_of("photo", "profile_photo", "image", "rider_photo")
+        rc = file_of("rc", "rc_photo", "rc_image")
+        lic = file_of("license", "licence", "license_photo", "driving_license")
+        aad = file_of("aadhaar", "aadhar", "aadhaar_photo", "aadhar_photo")
+        if photo: rider.photo_url = up(photo, "photo") or rider.photo_url
+        if rc: rider.rc_url = up(rc, "rc") or rider.rc_url
+        if lic: rider.license_url = up(lic, "license") or rider.license_url
+        if aad: rider.aadhaar_url = up(aad, "aadhaar") or rider.aadhaar_url
+
         db.commit(); db.refresh(rider)
-        return {"status": "success", "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone, "bike_number": rider.bike_number, "is_verified": rider.is_verified, "photo_url": rider.photo_url}}
-    finally: db.close()
+        return {"success": True, "status": "success", "rider_id": rider.id,
+                "profile": {"rider_id": rider.id, "name": rider.name, "phone": rider.phone,
+                            "bike_number": rider.bike_number, "is_verified": rider.is_verified,
+                            "photo_url": rider.photo_url or ""}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print(f"❌ Rider register error: {e}")
+        raise HTTPException(status_code=500, detail=f"Register fail: {e}")
+    finally:
+        db.close()
 
 @app.post("/api/rider/verify-pickup")
 def verify_pickup(data: dict = None):

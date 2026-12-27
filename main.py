@@ -1473,8 +1473,8 @@ def get_order_by_id(order_id: str):
 def get_rider_my_orders(rider_id: str):
     db = SessionLocal()
     try:
-        # FIX: Sirf apna order dikhao, dusre ka mat dikhao
-        # Agar apna order nahi hai to khaali list bhejo, dusre ka mat bhejo
+        if not control_bool(db, "isRiderAppLive"):
+            return []
         orders = db.query(Order).filter(Order.rider_id == rider_id).order_by(Order.created_at.desc()).limit(50).all()
         return [order_to_dict(o) for o in orders]
     finally:
@@ -1554,8 +1554,15 @@ def rider_collect_cash(data: dict = None):
         db.close()
 
 @app.post("/api/rider/status")
+@app.get("/api/rider/status")
 def rider_status(data: dict = None):
-    return {"success": True}
+    db = SessionLocal()
+    try:
+        live = control_bool(db, "isRiderAppLive")
+        return {"success": live, "isRiderAppLive": live, "is_live": live,
+                "message": "" if live else "Rider App Admin ne band kar diya hai"}
+    finally:
+        db.close()
 
 # ===== ADMIN CONTROL ROOM =====
 CONTROL_DEFAULTS = {

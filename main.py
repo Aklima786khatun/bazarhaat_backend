@@ -84,8 +84,8 @@ OLD_VENDOR = "VENDOR-1793297620"
 
 FIXED_STORES = {
   "BH-ST-001": {"id": "BH-ST-001", "name": "Hatidhura", "address": "Hatidhura, Dhubri - 783332", "lat": 26.3227, "lng": 89.8546, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783332", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},
-  "BH-ST-002": {"id": "BH-ST-002", "name": "Shimultapu", "address": "Shimultapu, Kokrajhar - 783361", "lat": 26.4509, "lng": 89.8750, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783361", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},
-  "BH-ST-003": {"id": "BH-ST-003", "name": "Gossaigaon", "address": "Gossaigaon, Kokrajhar - 783360", "lat": 26.4404, "lng": 89.9818, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783360", "vendorId": "RAJ2360", "vendor_id": "RAJ2360"},
+  "BH-ST-002": {"id": "BH-ST-002", "name": "Shimultapu", "address": "Shimultapu, Kokrajhar - 783361", "lat": 26.45211, "lng": 89.87697, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783361", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},
+  "BH-ST-003": {"id": "BH-ST-003", "name": "Gossaigaon", "address": "Gossaigaon, Kokrajhar - 783360", "lat": 26.448259, "lng": 89.970574, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783360", "vendorId": "RAJ2360", "vendor_id": "RAJ2360"},
   "BH-ST-004": {"id": "BH-ST-004", "name": "Chapar", "address": "Chapar, Dhubri - 783348", "lat": 26.2700, "lng": 90.4600, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783348", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},
   "BH-ST-005": {"id": "BH-ST-005", "name": "Gauripur", "address": "Gauripur, Dhubri - 783331", "lat": 26.0900, "lng": 89.9850, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783331", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},
   "BH-ST-006": {"id": "BH-ST-006", "name": "Golokganj", "address": "Golokganj, Dhubri - 783334", "lat": 26.1000, "lng": 89.8200, "customerRadiusKm": 7.0, "radius_km": 7.0, "pincode": "783334", "vendorId": "ANAMU7028", "vendor_id": "ANAMU7028"},

@@ -204,15 +204,81 @@ def fix_item_image(item: dict, db=None):
     if not it.get("vendor_id") and it.get("vendorId"): it["vendor_id"] = it["vendorId"]
     if not it.get("vendorId") and it.get("vendor_id"): it["vendorId"] = it["vendor_id"]
     return it
+def delivery_info(o):
+    try:
+        items = json.loads(o.items) if o.items else []
+    except:
+        items = []
+    if not isinstance(items, list):
+        items = []
+    cats = " ".join([
+        str(i.get("category", "")).lower()
+        for i in items if isinstance(i, dict)
+    ])
+    fast = any(x in cats for x in ["veget", "fruit", "grocery", "fish", "meat", "sabzi", "dairy"])
+    slow = any(x in cats for x in ["cloth", "fashion", "electronic", "baby"])
 
-def order_to_dict(o):
+    window = "2 - 6 Hours" if (slow and not fast) else "20 - 40 min"
+
+    msg = {
+        "New": "Order received, vendor is confirming your order",
+        "Accepted_by_Vendor": "Vendor is packing your order",
+        "ReadyForPickup": "Packing complete, rider is coming",
+        "Accepted_by_Rider": "Rider is coming to the store",
+        "Picked_by_Rider": "Rider has left, arriving soon",
+        "Delivered": "Delivered, thank you!",
+        "Rejected_by_Vendor": "Sorry, this item is not available right now",
+        "Cancelled": "Order cancelled",
+    }.get(o.status, o.status or "")
+
+    if o.created_at and o.status in ["New", "Accepted_by_Vendor", "ReadyForPickup"]:
+        age = (now_ist() - o.created_at).total_seconds() / 60
+        if age >= 25 and not slow:
+            msg = "Packing / traffic is taking some time, 10 more minutes. Sorry for the delay"
+
+    return window, msg
+
+def order_to_dict(o, viewer="rider"):
     try:
         items_list = json.loads(o.items) if o.items else []
-        if isinstance(items_list, dict): items_list = [items_list]
-        if not isinstance(items_list, list): items_list = []
-    except: items_list = []
-    items_list = [fix_item_image(it, None) for it in items_list]
-    return {"id": o.id, "orderId": o.id, "customer": o.customer, "customerName": o.customer, "amount": o.amount, "total": o.amount, "otp": o.delivery_otp or o.otp or "", "pickup_otp": o.pickup_otp or "", "delivery_otp": o.delivery_otp or o.otp or "", "store_qr": o.store_qr, "status": o.status, "address": o.address, "house_no": o.house_no or "", "street": o.street or "", "landmark": o.landmark or "", "house_color": o.house_color or "", "town": o.town or "", "pincode": o.pincode or "", "customer_lat": o.customer_lat or 0, "customer_lng": o.customer_lng or 0, "store_lat": o.store_lat or 0, "store_lng": o.store_lng or 0, "customer_phone": o.customer_phone, "phone": o.phone, "items": items_list, "total_items": o.total_items or len(items_list), "payment_method": o.payment_method or "COD", "created_at": _ist_iso(o.created_at), "vendor_id": o.vendor_id, "store_id": o.store_id or "", "storeId": o.store_id or "", "rider_id": o.rider_id or "", "earning": o.earning or 0, "rejected_by": getattr(o, "rejected_by", "") or ""}
+        if isinstance(items_list, dict):
+            items_list = [items_list]
+        if not isinstance(items_list, list):
+            items_list = []
+    except:
+        items_list = []
+    items_list = [fix_item_image(it, None) for it in items_list if isinstance(it, dict)]
+
+    window, status_msg = delivery_info(o)
+
+    return {
+        "id": o.id, "orderId": o.id,
+        "customer": o.customer, "customerName": o.customer,
+        "amount": o.amount, "total": o.amount,
+        "otp": (o.delivery_otp or o.otp or "") if viewer == "customer" else "",
+        "delivery_otp": (o.delivery_otp or o.otp or "") if viewer == "customer" else "",
+        "pickup_otp": (o.pickup_otp or "") if viewer == "vendor" else "",
+        "store_qr": o.store_qr, "status": o.status,
+        "eta": o.eta or "",
+        "delivery_window": window,
+        "status_message": status_msg,
+        "address": o.address,
+        "house_no": o.house_no or "", "street": o.street or "",
+        "landmark": o.landmark or "", "house_color": o.house_color or "",
+        "town": o.town or "", "pincode": o.pincode or "",
+        "customer_lat": o.customer_lat or 0, "customer_lng": o.customer_lng or 0,
+        "store_lat": o.store_lat or 0, "store_lng": o.store_lng or 0,
+        "customer_phone": o.customer_phone, "phone": o.phone,
+        "items": items_list,
+        "total_items": o.total_items or len(items_list),
+        "payment_method": o.payment_method or "COD",
+        "created_at": _ist_iso(o.created_at),
+        "vendor_id": o.vendor_id,
+        "store_id": o.store_id or "", "storeId": o.store_id or "",
+        "rider_id": o.rider_id or "",
+        "earning": o.earning or 0,
+        "rejected_by": getattr(o, "rejected_by", "") or "",
+    }
 
 Base.metadata.create_all(bind=engine)
 
@@ -388,7 +454,7 @@ def packaging_complete(order_id: str):
             o.pickup_otp = str(random.randint(1000,9999))
         o.packed_at = datetime.now(IST).strftime("%I:%M %p")
         db.commit()
-        return {"success": True, "status": "ReadyForPickup", "pickup_otp": o.pickup_otp}
+        return {"success": True, "status": "ReadyForPickup"}
     finally: db.close()
 
 @app.get("/api/status")
@@ -921,11 +987,14 @@ def get_vendor_orders(vendor_id: str, store_id: Optional[str] = None):
     db = SessionLocal()
     try:
         q = db.query(Order).filter(Order.vendor_id == vendor_id)
-        if store_id: q = q.filter(Order.store_id == store_id)
+        if store_id and store_id.strip() not in ["", "ALL", "all"]:
+            q = q.filter(Order.store_id == store_id.strip())
         orders = q.order_by(Order.created_at.desc()).limit(50).all()
-        if not orders and vendor_id == MAIN_VENDOR and not store_id: orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
-        return [order_to_dict(o) for o in orders]
-    finally: db.close()
+        if not orders and vendor_id == MAIN_VENDOR and not store_id:
+            orders = db.query(Order).filter(Order.vendor_id == OLD_VENDOR).order_by(Order.created_at.desc()).limit(50).all()
+        return [order_to_dict(o, "vendor") for o in orders]
+    finally:
+        db.close()
 @app.get("/api/vendor/stats/{vendor_id}")
 def vendor_stats(vendor_id: str, store_id: Optional[str] = None):
     vendor_id = vendor_id.strip()
@@ -1009,7 +1078,7 @@ def vendor_update_status(order_id: str, data: dict):
             raise HTTPException(status_code=403, detail=f"{store_name} store is currently closed")
 
         ns = data.get("status") or data.get("new_status") or ""
-        if ns in ["Preparing","OutForDelivery","Accepted","Accepted_by_Vendor","ReadyForPickup","Picked_by_Rider","Delivered","Rejected_by_Vendor"]:
+        if ns in ["Preparing","Accepted","Accepted_by_Vendor","ReadyForPickup","Rejected_by_Vendor"]:
             if ns in ["Accepted", "Accepted_by_Vendor"] and not o.pickup_otp:
                 o.pickup_otp = str(random.randint(1000,9999))
             o.status = ns; db.commit()
@@ -1044,47 +1113,49 @@ def vendor_masked_call(order_id: str):
 def get_rider_available_orders(store_id: Optional[str] = None, show_all: Optional[str] = None, rider_id: Optional[str] = None):
     db = SessionLocal()
     try:
-        # FIX 1: Admin ne Rider App band kiya hai to ek bhi order mat dikhao
         if not control_bool(db, "isRiderAppLive"):
             return []
 
-        now_ist_time = datetime.now(IST)
-        monday_ist = now_ist_time - timedelta(days=now_ist_time.weekday())
-        monday_start = monday_ist.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
+        # Sirf pichhle 2 din ka pending order, Monday wala hisaab hata diya
+        since = now_ist() - timedelta(days=2)
 
-        # FIX 2: "New" aur "Preparing" hata diya
-        # Vendor ne Accept kiya, tabhi rider ko order dikhega
         q = db.query(Order).filter(
             Order.status.in_(["Accepted_by_Vendor", "ReadyForPickup", "Assigned"]),
-            Order.created_at >= monday_start
+            Order.created_at >= since
         )
         if store_id and show_all != "1" and store_id.strip() not in ["", "ALL", "all"]:
-            q = q.filter(Order.store_id == store_id)
+            q = q.filter(Order.store_id == store_id.strip())
+
         orders = q.order_by(Order.created_at.desc().nullslast()).limit(100).all()
 
-        # FIX 3: Dusre rider ko mila order mujhe mat dikhao
-        if rider_id:
-            orders = [o for o in orders if not o.rider_id or o.rider_id == rider_id]
+        # Band dukaan ka order mat dikhao - ek baar me sab check
+        closed_stores = {
+            r.key.replace("store_", "")
+            for r in db.query(Setting).filter(Setting.key.like("store_%"), Setting.value != "true").all()
+        }
+        orders = [o for o in orders if o.store_id not in closed_stores]
 
         if rider_id:
-            orders = [o for o in orders if rider_id not in (getattr(o, "rejected_by", "") or "").split(",")]
-
-        # FIX 4: Admin ne jo dukaan band ki hai, us dukaan ka order mat dikhao
-        orders = [o for o in orders if not o.store_id or control_bool(db, f"store_{o.store_id}")]
-
-        if rider_id:
+            rider_id = rider_id.strip()
+            # Dusre rider ka order aur mera reject kiya order mat dikhao
+            orders = [
+                o for o in orders
+                if (not o.rider_id or o.rider_id == rider_id)
+                and rider_id not in (o.rejected_by or "").split(",")
+            ]
+            # Mera liya hua order bhi dikhao
             my_orders = db.query(Order).filter(
                 Order.rider_id == rider_id,
                 Order.status.in_(["Accepted_by_Rider", "Picked_by_Rider"]),
-                Order.created_at >= monday_start
-            ).order_by(Order.created_at.desc().nullslast()).all()
+                Order.created_at >= since
+            ).all()
             seen = {o.id for o in orders}
-            for o in my_orders:
-                if o.id not in seen:
-                    orders.append(o)
+            orders += [o for o in my_orders if o.id not in seen]
 
         orders = sorted(orders, key=lambda x: x.created_at or datetime.min, reverse=True)
-        return [order_to_dict(o) for o in orders]
+
+        # "rider" likhne se OTP chhup jayega
+        return [order_to_dict(o, "rider") for o in orders]
     finally:
         db.close()
 # ===== ACCEPT - YE WALA MAT BHULNA, YAHI MISSING THA =====
@@ -1111,7 +1182,7 @@ def rider_accept_order(order_id: str, data: dict = None, rider_id: Optional[str]
         if not rid: raise HTTPException(status_code=400, detail="rider_id required")
         if o.rider_id and o.rider_id != rid: raise HTTPException(status_code=400, detail="This order is taken by another Rider")
         o.status = "Accepted_by_Rider"; o.rider_id = rid; db.commit()
-        return {"success": True, "order_id": order_id, "status": "Accepted_by_Rider", "pickup_otp": o.pickup_otp}
+        return {"success": True, "order_id": order_id, "status": "Accepted_by_Rider"}
     finally:
         db.close()
 @app.post("/api/rider/orders/{order_id}/reject")
@@ -1498,10 +1569,9 @@ def get_customer_orders(phone: str):
         orders = db.query(Order).filter(Order.customer_phone == clean).order_by(Order.created_at.desc()).limit(100).all()
         if not orders:
             orders = db.query(Order).filter(Order.phone == clean).order_by(Order.created_at.desc()).limit(100).all()
-        return [order_to_dict(o) for o in orders]
+        return [order_to_dict(o, "customer") for o in orders]
     finally:
         db.close()
-
 @app.get("/api/orders/{order_id}")
 def get_order_by_id(order_id: str):
     db = SessionLocal()
